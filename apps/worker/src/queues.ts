@@ -1,9 +1,15 @@
 import { injectable } from "inversify";
 import { Worker, type ConnectionOptions, type Job, type Queue } from "bullmq";
-import type { EventPublisher, Logger } from "@cinebridge/application";
+import type {
+  EventPublisher,
+  Logger,
+  RunProviderSyncInput,
+  RunProviderSyncUseCase,
+} from "@cinebridge/application";
 import type { OutboxEvent } from "@cinebridge/domain";
 
 export const DOMAIN_EVENTS_QUEUE = "cinebridge-domain-events";
+export const CATALOG_SYNC_QUEUE = "cinebridge-catalog-sync";
 export const DOMAIN_EVENTS_DLQ = "cinebridge-domain-events-dlq";
 
 @injectable()
@@ -48,7 +54,6 @@ export function createDomainEventsWorker(
         eventType: job.name,
         attemptsMade: job.attemptsMade,
       });
-      // Phase 2+ registers domain event handlers (sync triggers, notifications, etc.)
     },
     {
       connection,
@@ -83,6 +88,57 @@ export function createDomainEventsWorker(
         jobId: job.id,
         eventType: job.name,
       });
+    }
+  });
+
+  return worker;
+}
+
+export function createCatalogSyncWorker(
+  connection: ConnectionOptions,
+  runProviderSync: RunProviderSyncUseCase,
+  dlq: Queue,
+  logger: Logger,
+): Worker {
+  const worker = new Worker<RunProviderSyncInput>(
+    CATALOG_SYNC_QUEUE,
+    async (job: Job<RunProviderSyncInput>) => {
+      logger.info("Starting catalog sync job", {
+        jobId: job.id,
+        providerId: job.data.providerId,
+        mode: job.data.mode,
+      });
+      const result = await runProviderSync.execute(job.data);
+      logger.info("Completed catalog sync job", {
+        jobId: job.id,
+        syncJobId: result.id,
+        itemsProcessed: result.itemsProcessed,
+        itemsCreated: result.itemsCreated,
+        itemsUpdated: result.itemsUpdated,
+      });
+      return result;
+    },
+    {
+      connection,
+      concurrency: 2,
+    },
+  );
+
+  worker.on("failed", async (job, err) => {
+    if (!job) return;
+    const maxAttempts = job.opts.attempts ?? 1;
+    if (job.attemptsMade >= maxAttempts) {
+      await dlq.add(
+        `dlq:catalog-sync:${job.data.providerId}`,
+        {
+          originalJobId: job.id,
+          originalQueue: CATALOG_SYNC_QUEUE,
+          data: job.data,
+          failedReason: err.message,
+          failedAt: new Date().toISOString(),
+        },
+        { removeOnComplete: false },
+      );
     }
   });
 

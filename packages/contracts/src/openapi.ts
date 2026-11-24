@@ -105,6 +105,85 @@ export function buildOpenApiDocument(version = "0.1.0") {
           },
         },
       },
+      "/catalog/titles": {
+        get: {
+          tags: ["Catalog"],
+          summary: "Search normalized movies and TV series with typo tolerance and faceted filters",
+          responses: {
+            "200": { description: "Paginated catalog results with source attributions and degradation indicators" },
+          },
+        },
+      },
+      "/catalog/titles/trending": {
+        get: {
+          tags: ["Catalog"],
+          summary: "List trending normalized movies and TV series",
+          responses: {
+            "200": { description: "Trending catalog items" },
+          },
+        },
+      },
+      "/catalog/titles/{id}": {
+        get: {
+          tags: ["Catalog"],
+          summary: "Get canonical movie or TV series detail with credits, releases, media, and provenance",
+          responses: {
+            "200": { description: "Canonical title detail" },
+            "404": { description: "Title not found" },
+          },
+        },
+      },
+      "/series/{id}/seasons": {
+        get: {
+          tags: ["Series"],
+          summary: "Get seasons and episodes for a canonical TV series",
+          responses: {
+            "200": { description: "Series seasons and episodes" },
+            "404": { description: "Series not found" },
+          },
+        },
+      },
+      "/series/upcoming-episodes": {
+        get: {
+          tags: ["Series"],
+          summary: "Get upcoming episode release calendar",
+          responses: {
+            "200": { description: "Upcoming episodes ordered by air date" },
+          },
+        },
+      },
+      "/admin/providers": {
+        get: {
+          tags: ["Admin"],
+          summary: "Inspect configured providers, circuit-breaker health, and daily usage",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: {
+            "200": { description: "Provider health and usage snapshot" },
+            "403": { description: "Admin access required" },
+          },
+        },
+      },
+      "/admin/sync": {
+        post: {
+          tags: ["Admin"],
+          summary: "Trigger an idempotent provider catalog sync job",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: {
+            "200": { description: "Completed sync job summary" },
+            "403": { description: "Admin access required" },
+          },
+        },
+      },
+      "/admin/merge-reviews": {
+        get: {
+          tags: ["Admin"],
+          summary: "List pending uncertain canonical merge reviews",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: {
+            "200": { description: "Pending merge review records" },
+          },
+        },
+      },
     },
   };
 }

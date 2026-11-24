@@ -17,6 +17,7 @@
     "@cinebridge/config": "workspace:*",
     "@cinebridge/db": "workspace:*",
     "@cinebridge/domain": "workspace:*",
+    "@cinebridge/integrations": "workspace:*",
     "bullmq": "^5.49.0",
     "dotenv": "^16.5.0",
     "inversify": "^6.2.2",

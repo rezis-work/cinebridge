@@ -14,6 +14,10 @@ export const BaseEnvSchema = z.object({
     .default("info"),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   REDIS_URL: z.string().min(1).default("redis://localhost:6380"),
+  COMMERCIAL_MODE: booleanFromString.default(false),
+  TMDB_API_KEY: z.string().optional(),
+  TMDB_API_BASE_URL: z.string().url().default("https://api.themoviedb.org/3"),
+  TVMAZE_API_BASE_URL: z.string().url().default("https://api.tvmaze.com"),
 });
 
 export const ApiEnvSchema = BaseEnvSchema.extend({

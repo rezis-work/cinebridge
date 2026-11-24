@@ -4,8 +4,10 @@ import { TYPES, type DispatchOutboxEventsUseCase } from "@cinebridge/application
 import { parseWorkerEnv } from "@cinebridge/config";
 import {
   FakeClock,
+  InMemoryCatalogRepository,
   InMemoryEventPublisher,
   InMemoryOutboxEventRepository,
+  InMemoryProviderOpsRepository,
   SilentLogger,
 } from "@cinebridge/testing";
 import { createWorkerContainer } from "./container.js";
@@ -34,6 +36,8 @@ describe("Worker Outbox Dispatcher (InversifyJS)", () => {
 
     const { container } = createWorkerContainer(env, {
       outboxEventRepository: outboxRepo,
+      catalogRepository: new InMemoryCatalogRepository(),
+      providerOpsRepository: new InMemoryProviderOpsRepository(),
       eventPublisher: publisher,
       clock,
       logger,
@@ -63,6 +67,8 @@ describe("Worker Outbox Dispatcher (InversifyJS)", () => {
 
     const { container } = createWorkerContainer(env, {
       outboxEventRepository: outboxRepo,
+      catalogRepository: new InMemoryCatalogRepository(),
+      providerOpsRepository: new InMemoryProviderOpsRepository(),
       eventPublisher: publisher,
       clock,
       logger: new SilentLogger(),

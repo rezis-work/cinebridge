@@ -3,21 +3,37 @@ import { Container, injectable } from "inversify";
 import { Queue } from "bullmq";
 import pino, { type Logger as PinoInstance } from "pino";
 import {
+  CatalogProviderRegistry,
   DispatchOutboxEventsUseCase,
+  RunProviderSyncUseCase,
+  SyncCatalogItemUseCase,
   TYPES,
+  type CatalogRepository,
+  type CatalogRuntimeConfig,
   type Clock,
   type EventPublisher,
   type Logger,
+  type MovieMetadataProvider,
   type OutboxEventRepository,
+  type ProviderOpsRepository,
+  type TVProvider,
 } from "@cinebridge/application";
 import type { WorkerEnv } from "@cinebridge/config";
 import {
   createPrismaClient,
   DB_TYPES,
+  PrismaCatalogRepository,
   PrismaOutboxEventRepository,
+  PrismaProviderOpsRepository,
   type PrismaClient,
 } from "@cinebridge/db";
-import { BullMqEventPublisher, DOMAIN_EVENTS_DLQ, DOMAIN_EVENTS_QUEUE } from "./queues.js";
+import { TmdbMovieMetadataProvider, TvMazeProvider } from "@cinebridge/integrations";
+import {
+  BullMqEventPublisher,
+  CATALOG_SYNC_QUEUE,
+  DOMAIN_EVENTS_DLQ,
+  DOMAIN_EVENTS_QUEUE,
+} from "./queues.js";
 
 @injectable()
 class WorkerClock implements Clock {
@@ -46,7 +62,11 @@ class WorkerPinoLogger implements Logger {
 
 export interface WorkerContainerOverrides {
   outboxEventRepository?: OutboxEventRepository;
+  catalogRepository?: CatalogRepository;
+  providerOpsRepository?: ProviderOpsRepository;
   eventPublisher?: EventPublisher;
+  movieProviders?: MovieMetadataProvider[];
+  tvProviders?: TVProvider[];
   clock?: Clock;
   logger?: Logger;
 }
@@ -64,21 +84,76 @@ export function createWorkerContainer(
   const logger = overrides.logger ?? new WorkerPinoLogger(pinoInstance);
   container.bind<Clock>(TYPES.Clock).toConstantValue(overrides.clock ?? new WorkerClock());
   container.bind<Logger>(TYPES.Logger).toConstantValue(logger);
+  container
+    .bind<CatalogRuntimeConfig>(TYPES.CatalogRuntimeConfig)
+    .toConstantValue({ commercialMode: env.COMMERCIAL_MODE });
+
+  const needsPrisma =
+    !overrides.outboxEventRepository ||
+    !overrides.catalogRepository ||
+    !overrides.providerOpsRepository;
 
   let prisma: PrismaClient | null = null;
+  if (needsPrisma) {
+    prisma = createPrismaClient(env.DATABASE_URL);
+    container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
+  }
+
   if (overrides.outboxEventRepository) {
     container
       .bind<OutboxEventRepository>(TYPES.OutboxEventRepository)
       .toConstantValue(overrides.outboxEventRepository);
   } else {
-    prisma = createPrismaClient(env.DATABASE_URL);
-    container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
     container
       .bind<OutboxEventRepository>(TYPES.OutboxEventRepository)
       .to(PrismaOutboxEventRepository);
   }
 
+  if (overrides.catalogRepository) {
+    container
+      .bind<CatalogRepository>(TYPES.CatalogRepository)
+      .toConstantValue(overrides.catalogRepository);
+  } else {
+    container.bind<CatalogRepository>(TYPES.CatalogRepository).to(PrismaCatalogRepository);
+  }
+
+  if (overrides.providerOpsRepository) {
+    container
+      .bind<ProviderOpsRepository>(TYPES.ProviderOpsRepository)
+      .toConstantValue(overrides.providerOpsRepository);
+  } else {
+    container
+      .bind<ProviderOpsRepository>(TYPES.ProviderOpsRepository)
+      .to(PrismaProviderOpsRepository);
+  }
+
+  const movieProviders = overrides.movieProviders ?? [
+    new TmdbMovieMetadataProvider({
+      apiKey: env.TMDB_API_KEY,
+      baseUrl: env.TMDB_API_BASE_URL,
+      commercialAllowed: false,
+    }),
+  ];
+  for (const p of movieProviders) {
+    container.bind<MovieMetadataProvider>(TYPES.MovieMetadataProvider).toConstantValue(p);
+  }
+
+  const tvProviders = overrides.tvProviders ?? [
+    new TvMazeProvider({
+      baseUrl: env.TVMAZE_API_BASE_URL,
+      commercialAllowed: false,
+    }),
+  ];
+  for (const p of tvProviders) {
+    container.bind<TVProvider>(TYPES.TVProvider).toConstantValue(p);
+  }
+
+  container
+    .bind<CatalogProviderRegistry>(TYPES.CatalogProviderRegistry)
+    .to(CatalogProviderRegistry);
+
   let domainQueue: Queue | null = null;
+  let syncQueue: Queue | null = null;
   let dlqQueue: Queue | null = null;
 
   if (overrides.eventPublisher) {
@@ -93,6 +168,7 @@ export function createWorkerContainer(
       ...(redisUrl.password ? { password: decodeURIComponent(redisUrl.password) } : {}),
     };
     domainQueue = new Queue(DOMAIN_EVENTS_QUEUE, { connection });
+    syncQueue = new Queue(CATALOG_SYNC_QUEUE, { connection });
     dlqQueue = new Queue(DOMAIN_EVENTS_DLQ, { connection });
     container
       .bind<EventPublisher>(TYPES.EventPublisher)
@@ -102,6 +178,8 @@ export function createWorkerContainer(
   container
     .bind<DispatchOutboxEventsUseCase>(TYPES.DispatchOutboxEventsUseCase)
     .to(DispatchOutboxEventsUseCase);
+  container.bind<SyncCatalogItemUseCase>(TYPES.SyncCatalogItemUseCase).to(SyncCatalogItemUseCase);
+  container.bind<RunProviderSyncUseCase>(TYPES.RunProviderSyncUseCase).to(RunProviderSyncUseCase);
 
-  return { container, prisma, domainQueue, dlqQueue, logger, pino: pinoInstance };
+  return { container, prisma, domainQueue, syncQueue, dlqQueue, logger, pino: pinoInstance };
 }

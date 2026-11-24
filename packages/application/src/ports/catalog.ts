@@ -1,0 +1,148 @@
+import type {
+  CatalogMergeReview,
+  Episode,
+  ExistingTitleCandidate,
+  LicensePolicy,
+  MergeReviewStatus,
+  ProviderConfig,
+  ProviderUsage,
+  Season,
+  SyncJob,
+  SyncJobStatus,
+  TitleDetail,
+  TitleSummary,
+  TitleType,
+} from "@cinebridge/domain";
+import type { NormalizedTitleInput } from "./providers.js";
+
+export interface CatalogSearchParams {
+  q?: string;
+  type?: TitleType;
+  genre?: string;
+  yearFrom?: number;
+  yearTo?: number;
+  runtimeMax?: number;
+  country?: string;
+  language?: string;
+  cursor?: string;
+  limit: number;
+}
+
+export interface CatalogSearchPage {
+  items: TitleSummary[];
+  nextCursor: string | null;
+}
+
+export interface UpcomingEpisodeItem {
+  episode: Episode;
+  seasonNumber: number;
+  series: {
+    id: string;
+    canonicalTitle: string;
+    slug: string;
+    posterUrl: string | null;
+    networkName: string | null;
+  };
+}
+
+export interface UpsertCatalogTitleResult {
+  titleId: string;
+  action: "created" | "updated";
+}
+
+export interface CatalogRepository {
+  findTitleIdByExternalId(provider: string, externalId: string): Promise<string | null>;
+  findDeduplicationCandidates(input: {
+    type: TitleType;
+    canonicalTitle: string;
+    crosswalkIds: Array<{ provider: string; externalId: string }>;
+  }): Promise<ExistingTitleCandidate[]>;
+  upsertCanonicalTitle(
+    input: NormalizedTitleInput,
+    existingTitleId: string | null,
+    now: Date,
+  ): Promise<UpsertCatalogTitleResult>;
+  createMergeReview(input: {
+    provider: string;
+    externalId: string;
+    candidateTitleId: string;
+    incomingTitle: string;
+    incomingYear: number | null;
+    incomingRuntime: number | null;
+    confidenceScore: number;
+    reason: string;
+  }): Promise<CatalogMergeReview>;
+  listPendingMergeReviews(limit: number): Promise<CatalogMergeReview[]>;
+  resolveMergeReview(input: {
+    reviewId: string;
+    decision: Exclude<MergeReviewStatus, "PENDING">;
+    resolvedByUserId: string;
+    resolvedAt: Date;
+  }): Promise<CatalogMergeReview | null>;
+  searchTitles(params: CatalogSearchParams): Promise<CatalogSearchPage>;
+  getTrendingTitles(params: { type?: TitleType; limit: number }): Promise<TitleSummary[]>;
+  getTitleDetailById(titleId: string): Promise<TitleDetail | null>;
+  getSeriesSeasons(titleId: string): Promise<{ seriesId: string; seasons: Season[] } | null>;
+  getUpcomingEpisodes(params: {
+    fromDate: Date;
+    toDate: Date;
+    limit: number;
+  }): Promise<UpcomingEpisodeItem[]>;
+  tombstoneByProvider(provider: string, reason: string, now: Date): Promise<number>;
+}
+
+export interface ProviderOpsRepository {
+  upsertProviderConfig(input: {
+    providerId: string;
+    displayName: string;
+    enabled: boolean;
+    commercialAllowed: boolean;
+    attributionText: string;
+    licensePolicy: LicensePolicy;
+    dailyQuotaLimit: number;
+    cacheTtlSeconds: number;
+  }): Promise<ProviderConfig>;
+  listProviderConfigs(): Promise<ProviderConfig[]>;
+  createSyncJob(input: {
+    providerId: string;
+    jobType: string;
+    checkpoint?: string | null;
+    startedAt: Date;
+  }): Promise<SyncJob>;
+  finishSyncJob(input: {
+    jobId: string;
+    status: Extract<SyncJobStatus, "COMPLETED" | "FAILED">;
+    checkpoint?: string | null;
+    itemsProcessed: number;
+    itemsCreated: number;
+    itemsUpdated: number;
+    duplicatesSkipped: number;
+    reviewsQueued: number;
+    finishedAt: Date;
+    errorMessage?: string | null;
+  }): Promise<SyncJob>;
+  listRecentSyncJobs(limit: number): Promise<SyncJob[]>;
+  incrementUsage(input: {
+    providerId: string;
+    usageDate: Date;
+    requests?: number;
+    errors?: number;
+    cacheHits?: number;
+  }): Promise<ProviderUsage>;
+  getTodayUsage(usageDate: Date): Promise<ProviderUsage[]>;
+}
+
+export interface CacheEntry<T> {
+  value: T;
+  storedAt: number;
+  expiresAt: number;
+}
+
+export interface CacheService {
+  get<T>(key: string): Promise<CacheEntry<T> | null>;
+  set<T>(key: string, value: T, ttlSeconds: number): Promise<void>;
+}
+
+export interface CatalogRuntimeConfig {
+  commercialMode: boolean;
+}

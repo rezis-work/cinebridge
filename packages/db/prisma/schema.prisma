@@ -175,3 +175,329 @@ model OutboxEvent {
   @@index([aggregateType, aggregateId])
   @@map("outbox_events")
 }
+
+// ============================================================
+// Phase 2: Normalized Catalog, Provenance & Provider Operations
+// ============================================================
+
+enum TitleType {
+  MOVIE
+  SERIES
+}
+
+enum ExternalEntityType {
+  TITLE
+  PERSON
+  SEASON
+  EPISODE
+}
+
+enum LicensePolicy {
+  NON_COMMERCIAL_ATTRIBUTION
+  CC_BY_SA_ATTRIBUTION
+  COMMERCIAL_LICENSED
+  FIRST_PARTY
+}
+
+enum MediaAssetKind {
+  POSTER
+  BACKDROP
+  STILL
+  PROFILE
+  TRAILER_THUMB
+}
+
+enum SyncJobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum MergeReviewStatus {
+  PENDING
+  MERGED
+  KEPT_SEPARATE
+}
+
+model Title {
+  id                String    @id @default(uuid()) @db.Uuid
+  type              TitleType
+  canonicalTitle    String    @map("canonical_title") @db.VarChar(300)
+  originalTitle     String?   @map("original_title") @db.VarChar(300)
+  slug              String    @unique @db.VarChar(180)
+  overview          String?   @db.Text
+  releaseYear       Int?      @map("release_year")
+  releaseDate       DateTime? @map("release_date") @db.Timestamptz(6)
+  runtimeMinutes    Int?      @map("runtime_minutes")
+  status            String?   @db.VarChar(64)
+  originalLanguage  String?   @map("original_language") @db.VarChar(12)
+  originCountries   String[]  @default([]) @map("origin_countries")
+  aliases           String[]  @default([])
+  popularityScore   Float     @default(0) @map("popularity_score")
+  seriesStatus      String?   @map("series_status") @db.VarChar(64)
+  networkName       String?   @map("network_name") @db.VarChar(120)
+  isTombstoned      Boolean   @default(false) @map("is_tombstoned")
+  tombstonedAt      DateTime? @map("tombstoned_at") @db.Timestamptz(6)
+  tombstoneReason   String?   @map("tombstone_reason") @db.Text
+  mergedIntoTitleId String?   @map("merged_into_title_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  genres              TitleGenre[]
+  seasons             Season[]
+  episodes            Episode[]
+  credits             Credit[]
+  externalIdentifiers ExternalIdentifier[]
+  mediaAssets         MediaAsset[]
+  releases            Release[]
+  mergeReviews        CatalogMergeReview[]
+
+  @@index([type, isTombstoned, popularityScore(sort: Desc)])
+  @@index([releaseYear])
+  @@index([originalLanguage])
+  @@map("titles")
+}
+
+model Genre {
+  id     String       @id @default(uuid()) @db.Uuid
+  slug   String       @unique @db.VarChar(64)
+  name   String       @db.VarChar(64)
+  titles TitleGenre[]
+
+  @@map("genres")
+}
+
+model TitleGenre {
+  titleId String @map("title_id") @db.Uuid
+  genreId String @map("genre_id") @db.Uuid
+
+  title Title @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  genre Genre @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([titleId, genreId])
+  @@index([genreId])
+  @@map("title_genres")
+}
+
+model Season {
+  id           String    @id @default(uuid()) @db.Uuid
+  titleId      String    @map("title_id") @db.Uuid
+  seasonNumber Int       @map("season_number")
+  name         String    @db.VarChar(200)
+  overview     String?   @db.Text
+  airDate      DateTime? @map("air_date") @db.Timestamptz(6)
+  episodeCount Int       @default(0) @map("episode_count")
+  posterUrl    String?   @map("poster_url") @db.VarChar(1024)
+
+  title    Title     @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  episodes Episode[]
+
+  @@unique([titleId, seasonNumber])
+  @@map("seasons")
+}
+
+model Episode {
+  id             String    @id @default(uuid()) @db.Uuid
+  seasonId       String    @map("season_id") @db.Uuid
+  titleId        String    @map("title_id") @db.Uuid
+  episodeNumber  Int       @map("episode_number")
+  name           String    @db.VarChar(300)
+  overview       String?   @db.Text
+  airDate        DateTime? @map("air_date") @db.Timestamptz(6)
+  runtimeMinutes Int?      @map("runtime_minutes")
+  isSpecial      Boolean   @default(false) @map("is_special")
+  stillUrl       String?   @map("still_url") @db.VarChar(1024)
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  title  Title  @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, episodeNumber])
+  @@index([airDate])
+  @@index([titleId])
+  @@map("episodes")
+}
+
+model Person {
+  id                 String    @id @default(uuid()) @db.Uuid
+  canonicalName      String    @map("canonical_name") @db.VarChar(200)
+  knownForDepartment String?   @map("known_for_department") @db.VarChar(64)
+  biography          String?   @db.Text
+  birthDate          DateTime? @map("birth_date") @db.Timestamptz(6)
+  profileImageUrl    String?   @map("profile_image_url") @db.VarChar(1024)
+  aliases            String[]  @default([])
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  credits             Credit[]
+  externalIdentifiers ExternalIdentifier[]
+  mediaAssets         MediaAsset[]
+
+  @@index([canonicalName])
+  @@map("people")
+}
+
+model Credit {
+  id            String  @id @default(uuid()) @db.Uuid
+  titleId       String  @map("title_id") @db.Uuid
+  personId      String  @map("person_id") @db.Uuid
+  department    String  @db.VarChar(64)
+  roleName      String  @map("role_name") @db.VarChar(128)
+  characterName String? @map("character_name") @db.VarChar(200)
+  billingOrder  Int?    @map("billing_order")
+
+  title  Title  @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([titleId, personId, department, roleName])
+  @@index([titleId, billingOrder])
+  @@index([personId])
+  @@map("credits")
+}
+
+model ExternalIdentifier {
+  id                String             @id @default(uuid()) @db.Uuid
+  provider          String             @db.VarChar(64)
+  entityType        ExternalEntityType @map("entity_type")
+  externalId        String             @map("external_id") @db.VarChar(128)
+  canonicalEntityId String             @map("canonical_entity_id") @db.Uuid
+  titleId           String?            @map("title_id") @db.Uuid
+  personId          String?            @map("person_id") @db.Uuid
+  rawUrl            String?            @map("raw_url") @db.VarChar(1024)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  title  Title?  @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  person Person? @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, entityType, externalId])
+  @@index([canonicalEntityId])
+  @@index([titleId])
+  @@index([personId])
+  @@map("external_identifiers")
+}
+
+model FieldProvenance {
+  id              String             @id @default(uuid()) @db.Uuid
+  entityType      ExternalEntityType @map("entity_type")
+  entityId        String             @map("entity_id") @db.Uuid
+  fieldName       String             @map("field_name") @db.VarChar(64)
+  provider        String             @db.VarChar(64)
+  licensePolicy   LicensePolicy      @map("license_policy")
+  attributionText String             @map("attribution_text") @db.VarChar(512)
+  redistributable Boolean            @default(false)
+  sourceUpdatedAt DateTime?          @map("source_updated_at") @db.Timestamptz(6)
+  fetchedAt       DateTime           @default(now()) @map("fetched_at") @db.Timestamptz(6)
+
+  @@unique([entityType, entityId, fieldName])
+  @@index([entityType, entityId])
+  @@index([provider])
+  @@map("field_provenance")
+}
+
+model MediaAsset {
+  id              String         @id @default(uuid()) @db.Uuid
+  titleId         String?        @map("title_id") @db.Uuid
+  personId        String?        @map("person_id") @db.Uuid
+  kind            MediaAssetKind
+  provider        String         @db.VarChar(64)
+  sourceUrl       String         @map("source_url") @db.VarChar(1024)
+  width           Int?
+  height          Int?
+  language        String?        @db.VarChar(12)
+  licensePolicy   LicensePolicy  @map("license_policy")
+  attributionText String         @map("attribution_text") @db.VarChar(512)
+  redistributable Boolean        @default(false)
+
+  title  Title?  @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  person Person? @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, sourceUrl])
+  @@index([titleId, kind])
+  @@map("media_assets")
+}
+
+model Release {
+  id            String    @id @default(uuid()) @db.Uuid
+  titleId       String    @map("title_id") @db.Uuid
+  countryCode   String    @map("country_code") @db.VarChar(2)
+  releaseDate   DateTime? @map("release_date") @db.Timestamptz(6)
+  certification String?   @db.VarChar(32)
+  releaseType   String    @map("release_type") @db.VarChar(32)
+  provider      String    @db.VarChar(64)
+
+  title Title @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([titleId, countryCode, releaseType, provider])
+  @@index([titleId])
+  @@map("releases")
+}
+
+model CatalogMergeReview {
+  id               String            @id @default(uuid()) @db.Uuid
+  provider         String            @db.VarChar(64)
+  externalId       String            @map("external_id") @db.VarChar(128)
+  candidateTitleId String            @map("candidate_title_id") @db.Uuid
+  incomingTitle    String            @map("incoming_title") @db.VarChar(300)
+  incomingYear     Int?              @map("incoming_year")
+  incomingRuntime  Int?              @map("incoming_runtime")
+  confidenceScore  Float             @map("confidence_score")
+  reason           String            @db.Text
+  status           MergeReviewStatus @default(PENDING)
+  resolvedByUserId String?           @map("resolved_by_user_id") @db.Uuid
+  resolvedAt       DateTime?         @map("resolved_at") @db.Timestamptz(6)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  candidateTitle Title @relation(fields: [candidateTitleId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, externalId, candidateTitleId])
+  @@index([status, createdAt])
+  @@map("catalog_merge_reviews")
+}
+
+model ProviderConfig {
+  id                String        @id @default(uuid()) @db.Uuid
+  providerId        String        @unique @map("provider_id") @db.VarChar(64)
+  displayName       String        @map("display_name") @db.VarChar(120)
+  enabled           Boolean       @default(true)
+  commercialAllowed Boolean       @default(false) @map("commercial_allowed")
+  attributionText   String        @map("attribution_text") @db.VarChar(512)
+  licensePolicy     LicensePolicy @map("license_policy")
+  dailyQuotaLimit   Int           @default(10000) @map("daily_quota_limit")
+  cacheTtlSeconds   Int           @default(3600) @map("cache_ttl_seconds")
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("provider_configs")
+}
+
+model SyncJob {
+  id                String        @id @default(uuid()) @db.Uuid
+  providerId        String        @map("provider_id") @db.VarChar(64)
+  jobType           String        @map("job_type") @db.VarChar(64)
+  status            SyncJobStatus @default(RUNNING)
+  checkpoint        String?       @db.VarChar(256)
+  itemsProcessed    Int           @default(0) @map("items_processed")
+  itemsCreated      Int           @default(0) @map("items_created")
+  itemsUpdated      Int           @default(0) @map("items_updated")
+  duplicatesSkipped Int           @default(0) @map("duplicates_skipped")
+  reviewsQueued     Int           @default(0) @map("reviews_queued")
+  startedAt         DateTime      @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt        DateTime?     @map("finished_at") @db.Timestamptz(6)
+  errorMessage      String?       @map("error_message") @db.Text
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([providerId, createdAt(sort: Desc)])
+  @@map("sync_jobs")
+}
+
+model ProviderUsage {
+  id            String   @id @default(uuid()) @db.Uuid
+  providerId    String   @map("provider_id") @db.VarChar(64)
+  usageDate     DateTime @map("usage_date") @db.Date
+  requestCount  Int      @default(0) @map("request_count")
+  errorCount    Int      @default(0) @map("error_count")
+  cacheHitCount Int      @default(0) @map("cache_hit_count")
+
+  @@unique([providerId, usageDate])
+  @@map("provider_usage")
+}

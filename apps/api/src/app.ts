@@ -8,14 +8,20 @@ import { pinoHttp } from "pino-http";
 import type { Logger as PinoInstance } from "pino";
 import {
   TYPES,
+  type AdminCatalogOpsUseCase,
   type AuthenticateSessionUseCase,
   type GetAdminStatusUseCase,
   type GetCurrentUserUseCase,
+  type GetSeriesSeasonsUseCase,
+  type GetTitleDetailUseCase,
+  type GetTrendingTitlesUseCase,
+  type GetUpcomingEpisodesUseCase,
   type HealthChecker,
   type Logger,
   type LoginUseCase,
   type LogoutUseCase,
   type RotateSessionUseCase,
+  type SearchCatalogUseCase,
   type SignUpUseCase,
 } from "@cinebridge/application";
 import type { ApiEnv } from "@cinebridge/config";
@@ -23,6 +29,7 @@ import { createRequireAuthMiddleware } from "./middleware/auth.js";
 import { createErrorHandler } from "./middleware/error-handler.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { createApiRouter } from "./routes/api.router.js";
+import { createCatalogRouter } from "./routes/catalog.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -85,6 +92,24 @@ export function createExpressApp(
       rotateSessionUseCase: container.get<RotateSessionUseCase>(TYPES.RotateSessionUseCase),
       getCurrentUserUseCase: container.get<GetCurrentUserUseCase>(TYPES.GetCurrentUserUseCase),
       getAdminStatusUseCase: container.get<GetAdminStatusUseCase>(TYPES.GetAdminStatusUseCase),
+    }),
+  );
+
+  app.use(
+    createCatalogRouter({
+      requireAuth,
+      searchCatalogUseCase: container.get<SearchCatalogUseCase>(TYPES.SearchCatalogUseCase),
+      getTrendingTitlesUseCase: container.get<GetTrendingTitlesUseCase>(
+        TYPES.GetTrendingTitlesUseCase,
+      ),
+      getTitleDetailUseCase: container.get<GetTitleDetailUseCase>(TYPES.GetTitleDetailUseCase),
+      getSeriesSeasonsUseCase: container.get<GetSeriesSeasonsUseCase>(
+        TYPES.GetSeriesSeasonsUseCase,
+      ),
+      getUpcomingEpisodesUseCase: container.get<GetUpcomingEpisodesUseCase>(
+        TYPES.GetUpcomingEpisodesUseCase,
+      ),
+      adminCatalogOpsUseCase: container.get<AdminCatalogOpsUseCase>(TYPES.AdminCatalogOpsUseCase),
     }),
   );
 

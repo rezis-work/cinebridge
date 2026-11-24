@@ -7,14 +7,18 @@ export const TYPES = {
   EventPublisher: Symbol.for("EventPublisher"),
   AuthConfig: Symbol.for("AuthConfig"),
   HealthChecker: Symbol.for("HealthChecker"),
+  CacheService: Symbol.for("CacheService"),
+  CatalogRuntimeConfig: Symbol.for("CatalogRuntimeConfig"),
 
   // Repositories
   UserRepository: Symbol.for("UserRepository"),
   SessionRepository: Symbol.for("SessionRepository"),
   AuditEventRepository: Symbol.for("AuditEventRepository"),
   OutboxEventRepository: Symbol.for("OutboxEventRepository"),
+  CatalogRepository: Symbol.for("CatalogRepository"),
+  ProviderOpsRepository: Symbol.for("ProviderOpsRepository"),
 
-  // Provider capability symbols (multi-injected into registries in Phase 2+)
+  // Provider capability symbols (multi-injected into registries)
   MovieMetadataProvider: Symbol.for("MovieMetadataProvider"),
   TVProvider: Symbol.for("TVProvider"),
   AvailabilityProvider: Symbol.for("AvailabilityProvider"),
@@ -25,6 +29,9 @@ export const TYPES = {
   PaymentProvider: Symbol.for("PaymentProvider"),
   NotificationProvider: Symbol.for("NotificationProvider"),
 
+  // Registries
+  CatalogProviderRegistry: Symbol.for("CatalogProviderRegistry"),
+
   // IAM & Operations Use Cases
   SignUpUseCase: Symbol.for("SignUpUseCase"),
   LoginUseCase: Symbol.for("LoginUseCase"),
@@ -34,4 +41,14 @@ export const TYPES = {
   GetCurrentUserUseCase: Symbol.for("GetCurrentUserUseCase"),
   GetAdminStatusUseCase: Symbol.for("GetAdminStatusUseCase"),
   DispatchOutboxEventsUseCase: Symbol.for("DispatchOutboxEventsUseCase"),
+
+  // Catalog & Search Use Cases
+  SyncCatalogItemUseCase: Symbol.for("SyncCatalogItemUseCase"),
+  RunProviderSyncUseCase: Symbol.for("RunProviderSyncUseCase"),
+  SearchCatalogUseCase: Symbol.for("SearchCatalogUseCase"),
+  GetTitleDetailUseCase: Symbol.for("GetTitleDetailUseCase"),
+  GetTrendingTitlesUseCase: Symbol.for("GetTrendingTitlesUseCase"),
+  GetSeriesSeasonsUseCase: Symbol.for("GetSeriesSeasonsUseCase"),
+  GetUpcomingEpisodesUseCase: Symbol.for("GetUpcomingEpisodesUseCase"),
+  AdminCatalogOpsUseCase: Symbol.for("AdminCatalogOpsUseCase"),
 } as const;

@@ -6,7 +6,7 @@ import { createApiContainer } from "./container.js";
 
 async function main() {
   const env = parseApiEnv(process.env);
-  const { container, prisma, pino } = createApiContainer(env);
+  const { container, prisma, redis, pino } = createApiContainer(env);
   const app = createExpressApp(container, env, pino);
 
   const server = app.listen(env.API_PORT, env.API_HOST, () => {
@@ -16,6 +16,9 @@ async function main() {
   const shutdown = async (signal: string) => {
     pino.info({ signal }, "Shutting down CineBridge API server");
     server.close(async () => {
+      if (redis) {
+        redis.disconnect();
+      }
       if (prisma) {
         await prisma.$disconnect();
       }

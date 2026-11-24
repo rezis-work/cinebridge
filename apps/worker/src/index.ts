@@ -1,16 +1,22 @@
 import "reflect-metadata";
 import "dotenv/config";
-import { TYPES, type DispatchOutboxEventsUseCase } from "@cinebridge/application";
+import {
+  TYPES,
+  type DispatchOutboxEventsUseCase,
+  type RunProviderSyncUseCase,
+} from "@cinebridge/application";
 import { parseWorkerEnv } from "@cinebridge/config";
 import { createWorkerContainer } from "./container.js";
-import { createDomainEventsWorker } from "./queues.js";
+import { createCatalogSyncWorker, createDomainEventsWorker } from "./queues.js";
 
 async function main() {
   const env = parseWorkerEnv(process.env);
-  const { container, prisma, domainQueue, dlqQueue, logger, pino } = createWorkerContainer(env);
+  const { container, prisma, domainQueue, syncQueue, dlqQueue, logger, pino } =
+    createWorkerContainer(env);
   const dispatchOutbox = container.get<DispatchOutboxEventsUseCase>(
     TYPES.DispatchOutboxEventsUseCase,
   );
+  const runProviderSync = container.get<RunProviderSyncUseCase>(TYPES.RunProviderSyncUseCase);
 
   const redisUrl = new URL(env.REDIS_URL);
   const connection = {
@@ -19,7 +25,13 @@ async function main() {
     ...(redisUrl.password ? { password: decodeURIComponent(redisUrl.password) } : {}),
   };
 
-  const worker = createDomainEventsWorker(connection, dlqQueue!, logger);
+  const domainWorker = createDomainEventsWorker(connection, dlqQueue!, logger);
+  const catalogSyncWorker = createCatalogSyncWorker(
+    connection,
+    runProviderSync,
+    dlqQueue!,
+    logger,
+  );
 
   let isPolling = false;
   const pollTimer = setInterval(async () => {
@@ -42,8 +54,10 @@ async function main() {
   const shutdown = async (signal: string) => {
     pino.info({ signal }, "Shutting down CineBridge worker");
     clearInterval(pollTimer);
-    await worker.close();
+    await domainWorker.close();
+    await catalogSyncWorker.close();
     if (domainQueue) await domainQueue.close();
+    if (syncQueue) await syncQueue.close();
     if (dlqQueue) await dlqQueue.close();
     if (prisma) await prisma.$disconnect();
     process.exit(0);
