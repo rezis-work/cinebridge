@@ -9,6 +9,9 @@ export const TYPES = {
   HealthChecker: Symbol.for("HealthChecker"),
   CacheService: Symbol.for("CacheService"),
   CatalogRuntimeConfig: Symbol.for("CatalogRuntimeConfig"),
+  StorageConfig: Symbol.for("StorageConfig"),
+  MediaProcessor: Symbol.for("MediaProcessor"),
+  MalwareScanner: Symbol.for("MalwareScanner"),
 
   // Repositories
   UserRepository: Symbol.for("UserRepository"),
@@ -19,6 +22,7 @@ export const TYPES = {
   ProviderOpsRepository: Symbol.for("ProviderOpsRepository"),
   PersonalLibraryRepository: Symbol.for("PersonalLibraryRepository"),
   CollectionRepository: Symbol.for("CollectionRepository"),
+  DiaryRepository: Symbol.for("DiaryRepository"),
 
   // Provider capability symbols (multi-injected into registries)
   MovieMetadataProvider: Symbol.for("MovieMetadataProvider"),
@@ -57,4 +61,7 @@ export const TYPES = {
   // Personal Library & Collections Use Cases
   PersonalLibraryUseCase: Symbol.for("PersonalLibraryUseCase"),
   CollectionUseCase: Symbol.for("CollectionUseCase"),
+
+  // Cinema Diary Use Cases
+  CinemaDiaryUseCase: Symbol.for("CinemaDiaryUseCase"),
 } as const;

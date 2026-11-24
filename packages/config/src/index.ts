@@ -18,6 +18,11 @@ export const BaseEnvSchema = z.object({
   TMDB_API_KEY: z.string().optional(),
   TMDB_API_BASE_URL: z.string().url().default("https://api.themoviedb.org/3"),
   TVMAZE_API_BASE_URL: z.string().url().default("https://api.tvmaze.com"),
+  STORAGE_ENDPOINT: z.string().url().default("http://localhost:9100"),
+  STORAGE_REGION: z.string().default("us-east-1"),
+  STORAGE_BUCKET_PRIVATE: z.string().default("cinebridge-private"),
+  STORAGE_ACCESS_KEY_ID: z.string().default("cinebridge_s3"),
+  STORAGE_SECRET_ACCESS_KEY: z.string().default("cinebridge_s3_secret"),
 });
 
 export const ApiEnvSchema = BaseEnvSchema.extend({

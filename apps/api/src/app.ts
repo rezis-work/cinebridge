@@ -10,6 +10,7 @@ import {
   TYPES,
   type AdminCatalogOpsUseCase,
   type AuthenticateSessionUseCase,
+  type CinemaDiaryUseCase,
   type CollectionUseCase,
   type GetAdminStatusUseCase,
   type GetCurrentUserUseCase,
@@ -35,6 +36,7 @@ import { createErrorHandler } from "./middleware/error-handler.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { createApiRouter } from "./routes/api.router.js";
 import { createCatalogRouter } from "./routes/catalog.router.js";
+import { createDiaryRouter } from "./routes/diary.router.js";
 import { createLibraryRouter } from "./routes/library.router.js";
 
 export function createExpressApp(
@@ -63,6 +65,8 @@ export function createExpressApp(
     );
   }
 
+  // Higher JSON payload limit strictly for base64 image uploads; all other routes capped at 256kb
+  app.use("/v1/cinema-visits/:id/media", express.json({ limit: "16mb" }));
   app.use(express.json({ limit: "256kb" }));
   app.use(cookieParser());
 
@@ -127,6 +131,14 @@ export function createExpressApp(
       optionalAuth,
       personalLibraryUseCase: container.get<PersonalLibraryUseCase>(TYPES.PersonalLibraryUseCase),
       collectionUseCase: container.get<CollectionUseCase>(TYPES.CollectionUseCase),
+    }),
+  );
+
+  app.use(
+    createDiaryRouter({
+      requireAuth,
+      optionalAuth,
+      cinemaDiaryUseCase: container.get<CinemaDiaryUseCase>(TYPES.CinemaDiaryUseCase),
     }),
   );
 

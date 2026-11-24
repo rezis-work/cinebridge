@@ -351,6 +351,84 @@ export function buildOpenApiDocument(version = "0.1.0") {
           responses: { "201": { description: "Collaborator invited" } },
         },
       },
+      "/cinemas": {
+        get: {
+          tags: ["Cinema Diary"],
+          summary: "Search curated or manual cinema venues by name, city, or country",
+          responses: { "200": { description: "Matching cinema venues" } },
+        },
+        post: {
+          tags: ["Cinema Diary"],
+          summary: "Create a cinema venue entry (works without partner booking agreements)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Cinema venue created" } },
+        },
+      },
+      "/cinema-visits": {
+        get: {
+          tags: ["Cinema Diary"],
+          summary: "List authenticated user's chronological cinema visit diary",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Paginated private cinema visits" } },
+        },
+        post: {
+          tags: ["Cinema Diary"],
+          summary: "Log a new cinema visit (supports repeat screenings and collection linking)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Cinema visit recorded" } },
+        },
+      },
+      "/cinema-visits/stats": {
+        get: {
+          tags: ["Cinema Diary"],
+          summary: "Get private cinema diary statistics, venue recap, and spending summary",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Private diary statistics" } },
+        },
+      },
+      "/cinema-visits/export": {
+        get: {
+          tags: ["Cinema Diary"],
+          summary: "Export authenticated user's first-party cinema diary",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "First-party diary export" } },
+        },
+      },
+      "/cinema-visits/{id}": {
+        get: {
+          tags: ["Cinema Diary"],
+          summary: "Get cinema visit (owner receives private projection; allowed viewers receive sanitized public card)",
+          responses: { "200": { description: "Visit detail or public visit card" }, "404": { description: "Not found" } },
+        },
+        patch: {
+          tags: ["Cinema Diary"],
+          summary: "Update cinema visit details or visibility (owner only)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Updated visit" } },
+        },
+        delete: {
+          tags: ["Cinema Diary"],
+          summary: "Delete cinema visit, remove private media, and safely tombstone linked collection items",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "204": { description: "Deleted" } },
+        },
+      },
+      "/cinema-visits/{id}/media": {
+        post: {
+          tags: ["Cinema Diary"],
+          summary: "Upload visit photo/ticket with magic-byte validation, malware scan, EXIF stripping, and optional ticket redaction",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Processed media stored in private bucket" } },
+        },
+      },
+      "/cinema-visits/{id}/invites": {
+        post: {
+          tags: ["Cinema Diary"],
+          summary: "Invite a friend to consent and optionally link their own screening visit",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Companion invite sent" } },
+        },
+      },
     },
   };
 }

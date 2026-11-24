@@ -144,6 +144,14 @@ export interface AIProvider extends ProviderDescriptor {
 
 export interface StorageProvider {
   readonly providerId: string;
+  ensureBucket?(bucket: string): Promise<void>;
+  putObject(params: {
+    bucket: string;
+    key: string;
+    body: Buffer;
+    contentType: string;
+  }): Promise<void>;
+  getObject(bucket: string, key: string): Promise<Buffer | null>;
   createSignedUploadUrl(params: {
     bucket: string;
     key: string;

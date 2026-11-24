@@ -5,6 +5,7 @@ import {
   AdminCatalogOpsUseCase,
   AuthenticateSessionUseCase,
   CatalogProviderRegistry,
+  CinemaDiaryUseCase,
   CollectionUseCase,
   GetAdminStatusUseCase,
   GetCurrentUserUseCase,
@@ -28,13 +29,18 @@ import {
   type CatalogRuntimeConfig,
   type Clock,
   type CollectionRepository,
+  type DiaryRepository,
   type HealthChecker,
   type Logger,
+  type MalwareScanner,
+  type MediaProcessor,
   type MovieMetadataProvider,
   type PasswordHasher,
   type PersonalLibraryRepository,
   type ProviderOpsRepository,
   type SessionRepository,
+  type StorageConfig,
+  type StorageProvider,
   type TokenService,
   type TVProvider,
   type UserRepository,
@@ -46,6 +52,7 @@ import {
   PrismaAuditEventRepository,
   PrismaCatalogRepository,
   PrismaCollectionRepository,
+  PrismaDiaryRepository,
   PrismaHealthChecker,
   PrismaPersonalLibraryRepository,
   PrismaProviderOpsRepository,
@@ -55,6 +62,9 @@ import {
 } from "@cinebridge/db";
 import {
   RedisCacheService,
+  S3StorageProvider,
+  SharpMediaProcessor,
+  SignatureMalwareScanner,
   TmdbMovieMetadataProvider,
   TvMazeProvider,
 } from "@cinebridge/integrations";
@@ -76,7 +86,12 @@ export interface ApiContainerOverrides {
   providerOpsRepository?: ProviderOpsRepository;
   personalLibraryRepository?: PersonalLibraryRepository;
   collectionRepository?: CollectionRepository;
+  diaryRepository?: DiaryRepository;
   cacheService?: CacheService;
+  storageProvider?: StorageProvider;
+  storageConfig?: StorageConfig;
+  mediaProcessor?: MediaProcessor;
+  malwareScanner?: MalwareScanner;
   movieProviders?: MovieMetadataProvider[];
   tvProviders?: TVProvider[];
   passwordHasher?: PasswordHasher;
@@ -111,9 +126,15 @@ export function createApiContainer(
   const catalogConfig: CatalogRuntimeConfig = {
     commercialMode: env.COMMERCIAL_MODE,
   };
+  const storageConfig: StorageConfig = overrides.storageConfig ?? {
+    privateBucket: env.STORAGE_BUCKET_PRIVATE,
+    signedUrlTtlSeconds: 300,
+    maxUploadBytes: 10 * 1024 * 1024, // 10 MB
+  };
 
   container.bind<AuthConfig>(TYPES.AuthConfig).toConstantValue(authConfig);
   container.bind<CatalogRuntimeConfig>(TYPES.CatalogRuntimeConfig).toConstantValue(catalogConfig);
+  container.bind<StorageConfig>(TYPES.StorageConfig).toConstantValue(storageConfig);
   container.bind<Clock>(TYPES.Clock).toConstantValue(overrides.clock ?? new SystemClock());
   container
     .bind<Logger>(TYPES.Logger)
@@ -134,9 +155,15 @@ export function createApiContainer(
   const usingCustomLibraryRepos = Boolean(
     overrides.personalLibraryRepository && overrides.collectionRepository,
   );
+  const usingCustomDiaryRepo = Boolean(overrides.diaryRepository);
 
   let prisma: PrismaClient | null = null;
-  if (!usingCustomIamRepos || !usingCustomCatalogRepos || !usingCustomLibraryRepos) {
+  if (
+    !usingCustomIamRepos ||
+    !usingCustomCatalogRepos ||
+    !usingCustomLibraryRepos ||
+    !usingCustomDiaryRepo
+  ) {
     prisma = overrides.prisma ?? createPrismaClient(env.DATABASE_URL);
     container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
   }
@@ -185,6 +212,14 @@ export function createApiContainer(
     container.bind<CollectionRepository>(TYPES.CollectionRepository).to(PrismaCollectionRepository);
   }
 
+  if (usingCustomDiaryRepo) {
+    container
+      .bind<DiaryRepository>(TYPES.DiaryRepository)
+      .toConstantValue(overrides.diaryRepository!);
+  } else {
+    container.bind<DiaryRepository>(TYPES.DiaryRepository).to(PrismaDiaryRepository);
+  }
+
   container
     .bind<HealthChecker>(TYPES.HealthChecker)
     .toConstantValue(
@@ -192,7 +227,7 @@ export function createApiContainer(
         (prisma ? new PrismaHealthChecker(prisma) : { checkDatabase: async () => "in-memory" }),
     );
 
-  // Cache service (Redis in runtime, overrideable in tests)
+  // Cache service
   let redis: Redis | null = null;
   if (overrides.cacheService) {
     container.bind<CacheService>(TYPES.CacheService).toConstantValue(overrides.cacheService);
@@ -201,6 +236,26 @@ export function createApiContainer(
       overrides.redis ?? new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
     container.bind<CacheService>(TYPES.CacheService).toConstantValue(new RedisCacheService(redis));
   }
+
+  // Private Media Storage & Security Pipeline
+  container
+    .bind<StorageProvider>(TYPES.StorageProvider)
+    .toConstantValue(
+      overrides.storageProvider ??
+        new S3StorageProvider({
+          endpoint: env.STORAGE_ENDPOINT,
+          region: env.STORAGE_REGION,
+          accessKeyId: env.STORAGE_ACCESS_KEY_ID,
+          secretAccessKey: env.STORAGE_SECRET_ACCESS_KEY,
+          forcePathStyle: true,
+        }),
+    );
+  container
+    .bind<MediaProcessor>(TYPES.MediaProcessor)
+    .toConstantValue(overrides.mediaProcessor ?? new SharpMediaProcessor());
+  container
+    .bind<MalwareScanner>(TYPES.MalwareScanner)
+    .toConstantValue(overrides.malwareScanner ?? new SignatureMalwareScanner());
 
   // Multi-injected external catalog providers (Specification Section 08)
   const movieProviders = overrides.movieProviders ?? [
@@ -258,6 +313,9 @@ export function createApiContainer(
   // Personal Library & Collections Use cases
   container.bind<PersonalLibraryUseCase>(TYPES.PersonalLibraryUseCase).to(PersonalLibraryUseCase);
   container.bind<CollectionUseCase>(TYPES.CollectionUseCase).to(CollectionUseCase);
+
+  // Cinema Diary Use Case
+  container.bind<CinemaDiaryUseCase>(TYPES.CinemaDiaryUseCase).to(CinemaDiaryUseCase);
 
   return { container, prisma, redis, pino: pinoInstance };
 }

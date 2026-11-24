@@ -59,6 +59,10 @@ model User {
   ratings        Rating[]
   ownedCollections Collection[] @relation("CollectionOwner")
   collectionMemberships CollectionMember[] @relation("CollectionMemberUser")
+  cinemaVisits   CinemaVisit[]
+  visitMedia     VisitMedia[]
+  sentVisitInvites VisitInvite[] @relation("VisitInviter")
+  receivedVisitInvites VisitInvite[] @relation("VisitInvitee")
 
   @@index([role])
   @@index([deletedAt])
@@ -261,6 +265,8 @@ model Title {
   episodeProgress     EpisodeProgress[]
   ratings             Rating[]
   collectionItems     CollectionItem[]
+  screenings          Screening[]
+  cinemaVisits        CinemaVisit[]
 
   @@index([type, isTombstoned, popularityScore(sort: Desc)])
   @@index([releaseYear])
@@ -678,4 +684,221 @@ model CollectionMember {
   @@unique([collectionId, userId])
   @@index([userId, status])
   @@map("collection_members")
+}
+
+// ============================================================
+// Phase 4: Cinema Visit Diary, Venues & Private Media
+// ============================================================
+
+enum ScreeningFormat {
+  TWO_D
+  THREE_D
+  IMAX
+  DOLBY
+  FOUR_DX
+  OTHER
+}
+
+enum VisitMediaKind {
+  PHOTO
+  TICKET
+  SNACK
+  SELFIE
+}
+
+enum MalwareScanStatus {
+  PENDING
+  CLEAN
+  QUARANTINED
+}
+
+enum RedactionStatus {
+  NOT_REQUIRED
+  PENDING
+  REDACTED
+}
+
+enum CompanionConsentStatus {
+  NOT_APPLICABLE
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+enum VisitInviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  REVOKED
+}
+
+model Country {
+  code            String @id @db.VarChar(2)
+  name            String @db.VarChar(100)
+  defaultCurrency String @map("default_currency") @db.VarChar(3)
+  defaultTimezone String @map("default_timezone") @db.VarChar(64)
+
+  @@map("countries")
+}
+
+model Cinema {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @db.VarChar(160)
+  city            String   @db.VarChar(100)
+  countryCode     String   @map("country_code") @db.VarChar(2)
+  address         String?  @db.VarChar(300)
+  latitude        Float?
+  longitude       Float?
+  isPartner       Boolean  @default(false) @map("is_partner")
+  isVerified      Boolean  @default(false) @map("is_verified")
+  createdByUserId String?  @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  auditoriums Auditorium[]
+  screenings  Screening[]
+  visits      CinemaVisit[]
+
+  @@index([countryCode, city])
+  @@index([name])
+  @@map("cinemas")
+}
+
+model Auditorium {
+  id               String   @id @default(uuid()) @db.Uuid
+  cinemaId         String   @map("cinema_id") @db.Uuid
+  name             String   @db.VarChar(80)
+  supportedFormats String[] @default([]) @map("supported_formats")
+
+  cinema     Cinema      @relation(fields: [cinemaId], references: [id], onDelete: Cascade)
+  screenings Screening[]
+
+  @@unique([cinemaId, name])
+  @@map("auditoriums")
+}
+
+model Screening {
+  id                 String          @id @default(uuid()) @db.Uuid
+  cinemaId           String          @map("cinema_id") @db.Uuid
+  auditoriumId       String?         @map("auditorium_id") @db.Uuid
+  titleId            String          @map("title_id") @db.Uuid
+  startsAt           DateTime        @map("starts_at") @db.Timestamptz(6)
+  format             ScreeningFormat @default(TWO_D)
+  language           String?         @db.VarChar(12)
+  subtitles          String?         @db.VarChar(12)
+  bookingUrl         String?         @map("booking_url") @db.VarChar(1024)
+  isPartnerConfirmed Boolean         @default(false) @map("is_partner_confirmed")
+
+  cinema     Cinema        @relation(fields: [cinemaId], references: [id], onDelete: Cascade)
+  auditorium Auditorium?   @relation(fields: [auditoriumId], references: [id], onDelete: SetNull)
+  title      Title         @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  visits     CinemaVisit[]
+
+  @@index([cinemaId, startsAt])
+  @@index([titleId, startsAt])
+  @@map("screenings")
+}
+
+model CinemaVisit {
+  id               String          @id @default(uuid()) @db.Uuid
+  userId           String          @map("user_id") @db.Uuid
+  titleId          String          @map("title_id") @db.Uuid
+  cinemaId         String?         @map("cinema_id") @db.Uuid
+  screeningId      String?         @map("screening_id") @db.Uuid
+  manualCinemaName String?         @map("manual_cinema_name") @db.VarChar(160)
+  city             String?         @db.VarChar(100)
+  countryCode      String?         @map("country_code") @db.VarChar(2)
+  visitedAt        DateTime        @map("visited_at") @db.Timestamptz(6)
+  timezone         String          @default("UTC") @db.VarChar(64)
+  auditorium       String?         @db.VarChar(80)
+  seat             String?         @db.VarChar(40)
+  format           ScreeningFormat @default(TWO_D)
+  ticketPriceMinor Int?            @map("ticket_price_minor")
+  currencyCode     String?         @map("currency_code") @db.VarChar(3)
+  occasion         String?         @db.VarChar(120)
+  personalRating   Float?          @map("personal_rating")
+  story            String?         @db.Text
+  privateNotes     String?         @map("private_notes") @db.Text
+  privateTags      String[]        @default([]) @map("private_tags")
+  visibility       Visibility      @default(PRIVATE)
+  shareSpending    Boolean         @default(false) @map("share_spending")
+  shareLocation    Boolean         @default(false) @map("share_location")
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      Title            @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  cinema     Cinema?          @relation(fields: [cinemaId], references: [id], onDelete: SetNull)
+  screening  Screening?       @relation(fields: [screeningId], references: [id], onDelete: SetNull)
+  media      VisitMedia[]
+  companions VisitCompanion[]
+  invites    VisitInvite[]
+
+  @@index([userId, visitedAt(sort: Desc)])
+  @@index([userId, titleId])
+  @@index([visibility, visitedAt(sort: Desc)])
+  @@map("cinema_visits")
+}
+
+model VisitMedia {
+  id                     String            @id @default(uuid()) @db.Uuid
+  visitId                String            @map("visit_id") @db.Uuid
+  userId                 String            @map("user_id") @db.Uuid
+  kind                   VisitMediaKind
+  originalStorageKey     String            @map("original_storage_key") @db.VarChar(512)
+  sanitizedStorageKey    String?           @map("sanitized_storage_key") @db.VarChar(512)
+  thumbnailStorageKey    String?           @map("thumbnail_storage_key") @db.VarChar(512)
+  mimeType               String            @map("mime_type") @db.VarChar(64)
+  sizeBytes              Int               @map("size_bytes")
+  width                  Int?
+  height                 Int?
+  exifStripped           Boolean           @default(false) @map("exif_stripped")
+  malwareScanStatus      MalwareScanStatus @default(PENDING) @map("malware_scan_status")
+  redactionStatus        RedactionStatus   @default(NOT_REQUIRED) @map("redaction_status")
+  approvedForPublicCover Boolean           @default(false) @map("approved_for_public_cover")
+  isCover                Boolean           @default(false) @map("is_cover")
+  caption                String?           @db.VarChar(500)
+  createdAt              DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  visit CinemaVisit @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([visitId, isCover])
+  @@map("visit_media")
+}
+
+model VisitCompanion {
+  id            String                 @id @default(uuid()) @db.Uuid
+  visitId       String                 @map("visit_id") @db.Uuid
+  userId        String?                @map("user_id") @db.Uuid
+  displayName   String                 @map("display_name") @db.VarChar(80)
+  consentStatus CompanionConsentStatus @default(NOT_APPLICABLE) @map("consent_status")
+  linkedVisitId String?                @map("linked_visit_id") @db.Uuid
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  visit CinemaVisit @relation(fields: [visitId], references: [id], onDelete: Cascade)
+
+  @@index([visitId])
+  @@index([userId])
+  @@map("visit_companions")
+}
+
+model VisitInvite {
+  id            String            @id @default(uuid()) @db.Uuid
+  visitId       String            @map("visit_id") @db.Uuid
+  inviterUserId String            @map("inviter_user_id") @db.Uuid
+  inviteeUserId String            @map("invitee_user_id") @db.Uuid
+  status        VisitInviteStatus @default(PENDING)
+  linkedVisitId String?           @map("linked_visit_id") @db.Uuid
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  visit   CinemaVisit @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  inviter User        @relation("VisitInviter", fields: [inviterUserId], references: [id], onDelete: Cascade)
+  invitee User        @relation("VisitInvitee", fields: [inviteeUserId], references: [id], onDelete: Cascade)
+
+  @@unique([visitId, inviteeUserId])
+  @@index([inviteeUserId, status])
+  @@map("visit_invites")
 }
