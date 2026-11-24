@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: cinebridge-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cinebridge
+      POSTGRES_PASSWORD: cinebridge_dev
+      POSTGRES_DB: cinebridge
+    ports:
+      - "5433:5432"
+    volumes:
+      - cinebridge_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cinebridge -d cinebridge"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: cinebridge-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6380:6379"
+    volumes:
+      - cinebridge_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  s3:
+    image: rustfs/rustfs:latest
+    container_name: cinebridge-s3
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: cinebridge_s3
+      RUSTFS_SECRET_KEY: cinebridge_s3_secret
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "9100:9000"
+      - "9101:9001"
+    volumes:
+      - cinebridge_s3data:/data
+
+volumes:
+  cinebridge_pgdata:
+  cinebridge_redisdata:
+  cinebridge_s3data:

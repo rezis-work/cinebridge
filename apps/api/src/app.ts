@@ -1,0 +1,105 @@
+import cookieParser from "cookie-parser";
+import cors from "cors";
+import express, { type Express } from "express";
+import rateLimit from "express-rate-limit";
+import helmet from "helmet";
+import type { Container } from "inversify";
+import { pinoHttp } from "pino-http";
+import type { Logger as PinoInstance } from "pino";
+import {
+  TYPES,
+  type AuthenticateSessionUseCase,
+  type GetAdminStatusUseCase,
+  type GetCurrentUserUseCase,
+  type HealthChecker,
+  type Logger,
+  type LoginUseCase,
+  type LogoutUseCase,
+  type RotateSessionUseCase,
+  type SignUpUseCase,
+} from "@cinebridge/application";
+import type { ApiEnv } from "@cinebridge/config";
+import { createRequireAuthMiddleware } from "./middleware/auth.js";
+import { createErrorHandler } from "./middleware/error-handler.js";
+import { requestIdMiddleware } from "./middleware/request-id.js";
+import { createApiRouter } from "./routes/api.router.js";
+
+export function createExpressApp(
+  container: Container,
+  env: ApiEnv,
+  pinoInstance: PinoInstance,
+): Express {
+  const app = express();
+
+  app.disable("x-powered-by");
+  app.use(requestIdMiddleware);
+  app.use(helmet());
+  app.use(
+    cors({
+      origin: env.CORS_ORIGINS,
+      credentials: true,
+    }),
+  );
+
+  if (env.NODE_ENV !== "test") {
+    app.use(
+      pinoHttp({
+        logger: pinoInstance,
+        customProps: (req) => ({ requestId: req.requestId }),
+      }),
+    );
+  }
+
+  app.use(express.json({ limit: "256kb" }));
+  app.use(cookieParser());
+
+  // Basic rate limiter (Phase 2+ swaps to Redis store for multi-instance deployment)
+  if (env.NODE_ENV !== "test") {
+    app.use(
+      "/v1/auth",
+      rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit: 60,
+        standardHeaders: "draft-7",
+        legacyHeaders: false,
+      }),
+    );
+  }
+
+  const requireAuth = createRequireAuthMiddleware({
+    cookieName: env.SESSION_COOKIE_NAME,
+    allowedOrigins: env.CORS_ORIGINS,
+    authenticateSession: container.get<AuthenticateSessionUseCase>(
+      TYPES.AuthenticateSessionUseCase,
+    ),
+  });
+
+  app.use(
+    createApiRouter({
+      env,
+      healthChecker: container.get<HealthChecker>(TYPES.HealthChecker),
+      requireAuth,
+      signUpUseCase: container.get<SignUpUseCase>(TYPES.SignUpUseCase),
+      loginUseCase: container.get<LoginUseCase>(TYPES.LoginUseCase),
+      logoutUseCase: container.get<LogoutUseCase>(TYPES.LogoutUseCase),
+      rotateSessionUseCase: container.get<RotateSessionUseCase>(TYPES.RotateSessionUseCase),
+      getCurrentUserUseCase: container.get<GetCurrentUserUseCase>(TYPES.GetCurrentUserUseCase),
+      getAdminStatusUseCase: container.get<GetAdminStatusUseCase>(TYPES.GetAdminStatusUseCase),
+    }),
+  );
+
+  // 404 handler
+  app.use((req, res) => {
+    res.status(404).json({
+      type: "https://cinebridge.dev/errors/not_found",
+      title: "Not Found",
+      status: 404,
+      code: "ROUTE_NOT_FOUND",
+      detail: `Route ${req.method} ${req.path} was not found`,
+      requestId: req.requestId,
+    });
+  });
+
+  app.use(createErrorHandler(container.get<Logger>(TYPES.Logger)));
+  return app;
+}

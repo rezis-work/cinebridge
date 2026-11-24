@@ -1,0 +1,57 @@
+import { z } from "zod";
+
+const booleanFromString = z
+  .union([z.boolean(), z.string()])
+  .transform((val) => {
+    if (typeof val === "boolean") return val;
+    return val.toLowerCase() === "true" || val === "1";
+  });
+
+export const BaseEnvSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "staging", "production"]).default("development"),
+  LOG_LEVEL: z
+    .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
+    .default("info"),
+  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  REDIS_URL: z.string().min(1).default("redis://localhost:6380"),
+});
+
+export const ApiEnvSchema = BaseEnvSchema.extend({
+  API_HOST: z.string().default("0.0.0.0"),
+  API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  CORS_ORIGINS: z
+    .string()
+    .default("http://localhost:3000")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  APP_BASE_URL: z.string().url().default("http://localhost:3000"),
+  SESSION_COOKIE_NAME: z.string().min(1).default("cb_session"),
+  SESSION_TTL_SECONDS: z.coerce.number().int().min(300).default(60 * 60 * 24 * 7),
+  SESSION_TOKEN_PEPPER: z
+    .string()
+    .min(16, "SESSION_TOKEN_PEPPER must be at least 16 characters"),
+  COOKIE_SECURE: booleanFromString.default(false),
+  ADMIN_REQUIRE_MFA: booleanFromString.default(false),
+});
+
+export const WorkerEnvSchema = BaseEnvSchema.extend({
+  OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().min(200).default(2000),
+  OUTBOX_BATCH_SIZE: z.coerce.number().int().min(1).max(200).default(25),
+});
+
+export type ApiEnv = z.infer<typeof ApiEnvSchema>;
+export type WorkerEnv = z.infer<typeof WorkerEnvSchema>;
+
+export function parseApiEnv(source: Record<string, string | undefined> = process.env): ApiEnv {
+  return ApiEnvSchema.parse(source);
+}
+
+export function parseWorkerEnv(
+  source: Record<string, string | undefined> = process.env,
+): WorkerEnv {
+  return WorkerEnvSchema.parse(source);
+}

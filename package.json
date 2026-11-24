@@ -1,0 +1,36 @@
+{
+  "name": "cinebridge",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:integration": "turbo run test:integration",
+    "db:generate": "pnpm --filter @cinebridge/db db:generate",
+    "db:migrate": "pnpm --filter @cinebridge/db db:migrate",
+    "db:migrate:deploy": "pnpm --filter @cinebridge/db db:migrate:deploy",
+    "db:validate": "pnpm --filter @cinebridge/db db:validate",
+    "infra:up": "docker-compose -f docker/docker-compose.yml up -d",
+    "infra:down": "docker-compose -f docker/docker-compose.yml down"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.24.0",
+    "@types/node": "^22.14.0",
+    "eslint": "^9.24.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.3",
+    "turbo": "^2.5.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.29.0",
+    "vitest": "^3.1.1"
+  }
+}
