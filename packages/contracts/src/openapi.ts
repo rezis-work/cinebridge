@@ -184,6 +184,173 @@ export function buildOpenApiDocument(version = "0.1.0") {
           },
         },
       },
+      "/me/watch-history": {
+        get: {
+          tags: ["Personal Library"],
+          summary: "List the authenticated user's watch history entries",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Paginated watch history" } },
+        },
+      },
+      "/me/watch-history/{titleId}": {
+        put: {
+          tags: ["Personal Library"],
+          summary: "Create or update a personal watch history entry",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Upserted watch entry" } },
+        },
+        delete: {
+          tags: ["Personal Library"],
+          summary: "Delete a personal watch history entry",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "204": { description: "Deleted" } },
+        },
+      },
+      "/me/watch-history/stats": {
+        get: {
+          tags: ["Personal Library"],
+          summary: "Get annual and lifetime viewing statistics",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Personal viewing statistics" } },
+        },
+      },
+      "/me/watch-history/export": {
+        get: {
+          tags: ["Personal Library"],
+          summary: "Export first-party watch history and ratings (omitting restricted third-party fields)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "First-party export payload" } },
+        },
+      },
+      "/me/watch-history/import": {
+        post: {
+          tags: ["Personal Library"],
+          summary: "Import watch history entries against canonical catalog titles",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Import summary" } },
+        },
+      },
+      "/me/ratings/{titleId}": {
+        put: {
+          tags: ["Personal Library"],
+          summary: "Set or update a half-star rating (0.5-5.0) for a canonical title",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Saved rating" } },
+        },
+        delete: {
+          tags: ["Personal Library"],
+          summary: "Remove a personal rating",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "204": { description: "Deleted" } },
+        },
+      },
+      "/series/{id}/progress": {
+        get: {
+          tags: ["Series"],
+          summary: "Get authenticated user's episode watch progress for a TV series",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Series progress summary" } },
+        },
+      },
+      "/series/{id}/episodes/{episodeId}/check-in": {
+        post: {
+          tags: ["Series"],
+          summary: "Mark an episode as watched",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Updated series progress" } },
+        },
+        delete: {
+          tags: ["Series"],
+          summary: "Unmark an episode check-in",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Updated series progress" } },
+        },
+      },
+      "/collections": {
+        get: {
+          tags: ["Collections"],
+          summary: "List collections owned by or shared with the authenticated user",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "User collections" } },
+        },
+        post: {
+          tags: ["Collections"],
+          summary: "Create a manual, cinema memories, shared, smart, challenge, or private archive collection",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Collection created" } },
+        },
+      },
+      "/collections/public": {
+        get: {
+          tags: ["Collections"],
+          summary: "Discover public non-archived collections (strictly excludes private records)",
+          responses: { "200": { description: "Paginated public collections" } },
+        },
+      },
+      "/collections/shared/{token}": {
+        get: {
+          tags: ["Collections"],
+          summary: "View an unlisted or public collection via active share token",
+          responses: { "200": { description: "Shared collection detail" }, "404": { description: "Invalid or revoked link" } },
+        },
+      },
+      "/collections/{id}": {
+        get: {
+          tags: ["Collections"],
+          summary: "Get collection details with object-level visibility enforcement",
+          responses: { "200": { description: "Collection detail" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
+        },
+        patch: {
+          tags: ["Collections"],
+          summary: "Update collection metadata, visibility, pinning, or archiving (owner only)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Updated collection" } },
+        },
+        delete: {
+          tags: ["Collections"],
+          summary: "Delete a collection (owner only)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "204": { description: "Deleted" } },
+        },
+      },
+      "/collections/{id}/items": {
+        post: {
+          tags: ["Collections"],
+          summary: "Add a film, TV series, or cinema visit item to a collection",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Item added" } },
+        },
+      },
+      "/collections/{id}/items/reorder": {
+        put: {
+          tags: ["Collections"],
+          summary: "Drag-and-drop reorder items in a collection",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Items reordered" } },
+        },
+      },
+      "/collections/{id}/share-link": {
+        post: {
+          tags: ["Collections"],
+          summary: "Generate or rotate a collection share token (owner only)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Generated share token" } },
+        },
+        delete: {
+          tags: ["Collections"],
+          summary: "Revoke the active collection share link immediately (owner only)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "204": { description: "Share link revoked" } },
+        },
+      },
+      "/collections/{id}/members": {
+        post: {
+          tags: ["Collections"],
+          summary: "Invite a collaborator as viewer or editor (owner only)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Collaborator invited" } },
+        },
+      },
     },
   };
 }

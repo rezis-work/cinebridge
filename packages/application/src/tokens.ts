@@ -17,6 +17,8 @@ export const TYPES = {
   OutboxEventRepository: Symbol.for("OutboxEventRepository"),
   CatalogRepository: Symbol.for("CatalogRepository"),
   ProviderOpsRepository: Symbol.for("ProviderOpsRepository"),
+  PersonalLibraryRepository: Symbol.for("PersonalLibraryRepository"),
+  CollectionRepository: Symbol.for("CollectionRepository"),
 
   // Provider capability symbols (multi-injected into registries)
   MovieMetadataProvider: Symbol.for("MovieMetadataProvider"),
@@ -51,4 +53,8 @@ export const TYPES = {
   GetSeriesSeasonsUseCase: Symbol.for("GetSeriesSeasonsUseCase"),
   GetUpcomingEpisodesUseCase: Symbol.for("GetUpcomingEpisodesUseCase"),
   AdminCatalogOpsUseCase: Symbol.for("AdminCatalogOpsUseCase"),
+
+  // Personal Library & Collections Use Cases
+  PersonalLibraryUseCase: Symbol.for("PersonalLibraryUseCase"),
+  CollectionUseCase: Symbol.for("CollectionUseCase"),
 } as const;

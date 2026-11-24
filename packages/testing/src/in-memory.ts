@@ -169,6 +169,13 @@ export class InMemoryUserRepository implements UserRepository {
     return null;
   }
 
+  async findAccountByUsername(username: string): Promise<UserAccount | null> {
+    for (const account of this.accounts.values()) {
+      if (account.profile.username === username) return account;
+    }
+    return null;
+  }
+
   async existsByEmail(email: string): Promise<boolean> {
     return (await this.findAccountByEmail(email)) !== null;
   }

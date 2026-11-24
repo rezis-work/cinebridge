@@ -54,6 +54,11 @@ model User {
   blocksInitiated UserBlock[] @relation("UserBlocker")
   blocksReceived  UserBlock[] @relation("UserBlocked")
   auditEvents    AuditEvent[]
+  watchEntries   WatchEntry[]
+  episodeProgress EpisodeProgress[]
+  ratings        Rating[]
+  ownedCollections Collection[] @relation("CollectionOwner")
+  collectionMemberships CollectionMember[] @relation("CollectionMemberUser")
 
   @@index([role])
   @@index([deletedAt])
@@ -252,6 +257,10 @@ model Title {
   mediaAssets         MediaAsset[]
   releases            Release[]
   mergeReviews        CatalogMergeReview[]
+  watchEntries        WatchEntry[]
+  episodeProgress     EpisodeProgress[]
+  ratings             Rating[]
+  collectionItems     CollectionItem[]
 
   @@index([type, isTombstoned, popularityScore(sort: Desc)])
   @@index([releaseYear])
@@ -292,6 +301,7 @@ model Season {
 
   title    Title     @relation(fields: [titleId], references: [id], onDelete: Cascade)
   episodes Episode[]
+  episodeProgress EpisodeProgress[]
 
   @@unique([titleId, seasonNumber])
   @@map("seasons")
@@ -311,6 +321,7 @@ model Episode {
 
   season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
   title  Title  @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  progress EpisodeProgress[]
 
   @@unique([seasonId, episodeNumber])
   @@index([airDate])
@@ -500,4 +511,171 @@ model ProviderUsage {
 
   @@unique([providerId, usageDate])
   @@map("provider_usage")
+}
+
+// ============================================================
+// Phase 3: Personal Library & First-Class Collections
+// ============================================================
+
+enum WatchStatus {
+  WATCH_LATER
+  WATCHING
+  WATCHED
+  DROPPED
+  REWATCH
+}
+
+enum CollectionType {
+  MANUAL
+  CINEMA_MEMORIES
+  SHARED
+  SMART
+  CHALLENGE
+  PRIVATE_ARCHIVE
+}
+
+enum CollectionSortMode {
+  MANUAL
+  ADDED_AT_DESC
+  RELEASE_YEAR_DESC
+  RATING_DESC
+}
+
+enum CollectionItemTargetType {
+  TITLE
+  CINEMA_VISIT
+}
+
+enum CollectionMemberRole {
+  EDITOR
+  VIEWER
+}
+
+enum CollectionMemberStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+model WatchEntry {
+  id           String      @id @default(uuid()) @db.Uuid
+  userId       String      @map("user_id") @db.Uuid
+  titleId      String      @map("title_id") @db.Uuid
+  status       WatchStatus @default(WATCH_LATER)
+  isFavorite   Boolean     @default(false) @map("is_favorite")
+  rewatchCount Int         @default(0) @map("rewatch_count")
+  watchedAt    DateTime?   @map("watched_at") @db.Timestamptz(6)
+  notes        String?     @db.Text
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title Title @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, titleId])
+  @@index([userId, status, updatedAt(sort: Desc)])
+  @@index([userId, isFavorite])
+  @@index([userId, watchedAt])
+  @@map("watch_entries")
+}
+
+model EpisodeProgress {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  titleId   String   @map("title_id") @db.Uuid
+  seasonId  String   @map("season_id") @db.Uuid
+  episodeId String   @map("episode_id") @db.Uuid
+  watchedAt DateTime @default(now()) @map("watched_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title   Title   @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  season  Season  @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  episode Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, episodeId])
+  @@index([userId, titleId])
+  @@map("episode_progress")
+}
+
+model Rating {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  titleId   String   @map("title_id") @db.Uuid
+  score     Float
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title Title @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, titleId])
+  @@index([titleId])
+  @@map("ratings")
+}
+
+model Collection {
+  id              String             @id @default(uuid()) @db.Uuid
+  ownerId         String             @map("owner_id") @db.Uuid
+  name            String             @db.VarChar(120)
+  description     String?            @db.Text
+  type            CollectionType     @default(MANUAL)
+  visibility      Visibility         @default(PRIVATE)
+  coverAssetKey   String?            @map("cover_asset_key") @db.VarChar(512)
+  theme           String?            @db.VarChar(64)
+  tags            String[]           @default([])
+  sortMode        CollectionSortMode @default(MANUAL) @map("sort_mode")
+  isPinned        Boolean            @default(false) @map("is_pinned")
+  isArchived      Boolean            @default(false) @map("is_archived")
+  shareTokenHash  String?            @unique @map("share_token_hash") @db.VarChar(128)
+  smartFilter     Json?              @map("smart_filter")
+  challengeConfig Json?              @map("challenge_config")
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner   User               @relation("CollectionOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  items   CollectionItem[]
+  members CollectionMember[]
+
+  @@index([ownerId, isArchived, isPinned])
+  @@index([visibility, isArchived, updatedAt(sort: Desc)])
+  @@map("collections")
+}
+
+model CollectionItem {
+  id            String                   @id @default(uuid()) @db.Uuid
+  collectionId  String                   @map("collection_id") @db.Uuid
+  targetType    CollectionItemTargetType @map("target_type")
+  titleId       String?                  @map("title_id") @db.Uuid
+  cinemaVisitId String?                  @map("cinema_visit_id") @db.Uuid
+  position      Int                      @default(0)
+  note          String?                  @db.Text
+  addedByUserId String                   @map("added_by_user_id") @db.Uuid
+  addedAt       DateTime                 @default(now()) @map("added_at") @db.Timestamptz(6)
+  isTombstoned  Boolean                  @default(false) @map("is_tombstoned")
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  title      Title?     @relation(fields: [titleId], references: [id], onDelete: SetNull)
+
+  @@index([collectionId, isTombstoned, position])
+  @@index([cinemaVisitId])
+  @@map("collection_items")
+}
+
+model CollectionMember {
+  id              String                 @id @default(uuid()) @db.Uuid
+  collectionId    String                 @map("collection_id") @db.Uuid
+  userId          String                 @map("user_id") @db.Uuid
+  role            CollectionMemberRole   @default(VIEWER)
+  status          CollectionMemberStatus @default(PENDING)
+  invitedByUserId String                 @map("invited_by_user_id") @db.Uuid
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  user       User       @relation("CollectionMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([collectionId, userId])
+  @@index([userId, status])
+  @@map("collection_members")
 }

@@ -33,6 +33,7 @@ export interface CreateUserAccountInput {
 export interface UserRepository {
   findAccountById(userId: string): Promise<UserAccount | null>;
   findAccountByEmail(email: string): Promise<UserAccount | null>;
+  findAccountByUsername(username: string): Promise<UserAccount | null>;
   existsByEmail(email: string): Promise<boolean>;
   existsByUsername(username: string): Promise<boolean>;
   createAccountWithOutbox(input: CreateUserAccountInput): Promise<UserAccount>;

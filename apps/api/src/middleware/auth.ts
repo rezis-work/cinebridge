@@ -43,3 +43,33 @@ export function createRequireAuthMiddleware(options: AuthMiddlewareOptions) {
     }
   };
 }
+
+/**
+ * Attaches req.principal if a valid session cookie or Bearer token is present;
+ * proceeds anonymously otherwise (used for PUBLIC / UNLISTED shared resources).
+ */
+export function createOptionalAuthMiddleware(options: AuthMiddlewareOptions) {
+  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authHeader = req.header("authorization");
+      let rawToken: string | undefined;
+      if (authHeader && authHeader.startsWith("Bearer ")) {
+        rawToken = authHeader.slice("Bearer ".length).trim();
+      } else if (req.cookies && typeof req.cookies[options.cookieName] === "string") {
+        rawToken = req.cookies[options.cookieName] as string;
+      }
+
+      if (rawToken) {
+        try {
+          req.principal = await options.authenticateSession.execute(rawToken);
+        } catch {
+          // Invalid or expired token on optional-auth route falls back to anonymous viewer
+          req.principal = undefined;
+        }
+      }
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}

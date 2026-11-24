@@ -32,6 +32,8 @@ describe("IAM use cases (constructor DI isolation)", () => {
       findAccountById: async (id) => accounts.get(id) ?? null,
       findAccountByEmail: async (email) =>
         [...accounts.values()].find((a) => a.user.email === email) ?? null,
+      findAccountByUsername: async (username) =>
+        [...accounts.values()].find((a) => a.profile.username === username) ?? null,
       existsByEmail: async (email) =>
         [...accounts.values()].some((a) => a.user.email === email),
       existsByUsername: async (username) =>

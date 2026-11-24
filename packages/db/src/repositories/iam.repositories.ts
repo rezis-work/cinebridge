@@ -81,6 +81,18 @@ export class PrismaUserRepository implements UserRepository {
     return mapAccount(row);
   }
 
+  async findAccountByUsername(username: string): Promise<UserAccount | null> {
+    const profile = await this.prisma.profile.findUnique({
+      where: { username },
+      include: {
+        user: {
+          include: { profile: true, preference: true },
+        },
+      },
+    });
+    return profile ? mapAccount(profile.user) : null;
+  }
+
   async existsByEmail(email: string): Promise<boolean> {
     const count = await this.prisma.user.count({ where: { email } });
     return count > 0;

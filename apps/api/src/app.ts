@@ -10,6 +10,7 @@ import {
   TYPES,
   type AdminCatalogOpsUseCase,
   type AuthenticateSessionUseCase,
+  type CollectionUseCase,
   type GetAdminStatusUseCase,
   type GetCurrentUserUseCase,
   type GetSeriesSeasonsUseCase,
@@ -20,16 +21,21 @@ import {
   type Logger,
   type LoginUseCase,
   type LogoutUseCase,
+  type PersonalLibraryUseCase,
   type RotateSessionUseCase,
   type SearchCatalogUseCase,
   type SignUpUseCase,
 } from "@cinebridge/application";
 import type { ApiEnv } from "@cinebridge/config";
-import { createRequireAuthMiddleware } from "./middleware/auth.js";
+import {
+  createOptionalAuthMiddleware,
+  createRequireAuthMiddleware,
+} from "./middleware/auth.js";
 import { createErrorHandler } from "./middleware/error-handler.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { createApiRouter } from "./routes/api.router.js";
 import { createCatalogRouter } from "./routes/catalog.router.js";
+import { createLibraryRouter } from "./routes/library.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -73,13 +79,15 @@ export function createExpressApp(
     );
   }
 
-  const requireAuth = createRequireAuthMiddleware({
+  const authMiddlewareOpts = {
     cookieName: env.SESSION_COOKIE_NAME,
     allowedOrigins: env.CORS_ORIGINS,
     authenticateSession: container.get<AuthenticateSessionUseCase>(
       TYPES.AuthenticateSessionUseCase,
     ),
-  });
+  };
+  const requireAuth = createRequireAuthMiddleware(authMiddlewareOpts);
+  const optionalAuth = createOptionalAuthMiddleware(authMiddlewareOpts);
 
   app.use(
     createApiRouter({
@@ -110,6 +118,15 @@ export function createExpressApp(
         TYPES.GetUpcomingEpisodesUseCase,
       ),
       adminCatalogOpsUseCase: container.get<AdminCatalogOpsUseCase>(TYPES.AdminCatalogOpsUseCase),
+    }),
+  );
+
+  app.use(
+    createLibraryRouter({
+      requireAuth,
+      optionalAuth,
+      personalLibraryUseCase: container.get<PersonalLibraryUseCase>(TYPES.PersonalLibraryUseCase),
+      collectionUseCase: container.get<CollectionUseCase>(TYPES.CollectionUseCase),
     }),
   );
 

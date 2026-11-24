@@ -5,6 +5,7 @@ import {
   AdminCatalogOpsUseCase,
   AuthenticateSessionUseCase,
   CatalogProviderRegistry,
+  CollectionUseCase,
   GetAdminStatusUseCase,
   GetCurrentUserUseCase,
   GetSeriesSeasonsUseCase,
@@ -13,6 +14,7 @@ import {
   GetUpcomingEpisodesUseCase,
   LoginUseCase,
   LogoutUseCase,
+  PersonalLibraryUseCase,
   RotateSessionUseCase,
   RunProviderSyncUseCase,
   SearchCatalogUseCase,
@@ -25,10 +27,12 @@ import {
   type CatalogRepository,
   type CatalogRuntimeConfig,
   type Clock,
+  type CollectionRepository,
   type HealthChecker,
   type Logger,
   type MovieMetadataProvider,
   type PasswordHasher,
+  type PersonalLibraryRepository,
   type ProviderOpsRepository,
   type SessionRepository,
   type TokenService,
@@ -41,7 +45,9 @@ import {
   DB_TYPES,
   PrismaAuditEventRepository,
   PrismaCatalogRepository,
+  PrismaCollectionRepository,
   PrismaHealthChecker,
+  PrismaPersonalLibraryRepository,
   PrismaProviderOpsRepository,
   PrismaSessionRepository,
   PrismaUserRepository,
@@ -68,6 +74,8 @@ export interface ApiContainerOverrides {
   auditEventRepository?: AuditEventRepository;
   catalogRepository?: CatalogRepository;
   providerOpsRepository?: ProviderOpsRepository;
+  personalLibraryRepository?: PersonalLibraryRepository;
+  collectionRepository?: CollectionRepository;
   cacheService?: CacheService;
   movieProviders?: MovieMetadataProvider[];
   tvProviders?: TVProvider[];
@@ -123,9 +131,12 @@ export function createApiContainer(
   const usingCustomCatalogRepos = Boolean(
     overrides.catalogRepository && overrides.providerOpsRepository,
   );
+  const usingCustomLibraryRepos = Boolean(
+    overrides.personalLibraryRepository && overrides.collectionRepository,
+  );
 
   let prisma: PrismaClient | null = null;
-  if (!usingCustomIamRepos || !usingCustomCatalogRepos) {
+  if (!usingCustomIamRepos || !usingCustomCatalogRepos || !usingCustomLibraryRepos) {
     prisma = overrides.prisma ?? createPrismaClient(env.DATABASE_URL);
     container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
   }
@@ -160,6 +171,20 @@ export function createApiContainer(
       .to(PrismaProviderOpsRepository);
   }
 
+  if (usingCustomLibraryRepos) {
+    container
+      .bind<PersonalLibraryRepository>(TYPES.PersonalLibraryRepository)
+      .toConstantValue(overrides.personalLibraryRepository!);
+    container
+      .bind<CollectionRepository>(TYPES.CollectionRepository)
+      .toConstantValue(overrides.collectionRepository!);
+  } else {
+    container
+      .bind<PersonalLibraryRepository>(TYPES.PersonalLibraryRepository)
+      .to(PrismaPersonalLibraryRepository);
+    container.bind<CollectionRepository>(TYPES.CollectionRepository).to(PrismaCollectionRepository);
+  }
+
   container
     .bind<HealthChecker>(TYPES.HealthChecker)
     .toConstantValue(
@@ -172,7 +197,8 @@ export function createApiContainer(
   if (overrides.cacheService) {
     container.bind<CacheService>(TYPES.CacheService).toConstantValue(overrides.cacheService);
   } else {
-    redis = overrides.redis ?? new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    redis =
+      overrides.redis ?? new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
     container.bind<CacheService>(TYPES.CacheService).toConstantValue(new RedisCacheService(redis));
   }
 
@@ -228,6 +254,10 @@ export function createApiContainer(
     .bind<GetUpcomingEpisodesUseCase>(TYPES.GetUpcomingEpisodesUseCase)
     .to(GetUpcomingEpisodesUseCase);
   container.bind<AdminCatalogOpsUseCase>(TYPES.AdminCatalogOpsUseCase).to(AdminCatalogOpsUseCase);
+
+  // Personal Library & Collections Use cases
+  container.bind<PersonalLibraryUseCase>(TYPES.PersonalLibraryUseCase).to(PersonalLibraryUseCase);
+  container.bind<CollectionUseCase>(TYPES.CollectionUseCase).to(CollectionUseCase);
 
   return { container, prisma, redis, pino: pinoInstance };
 }

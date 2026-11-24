@@ -8,8 +8,10 @@ import {
   InMemoryAuditEventRepository,
   InMemoryCacheService,
   InMemoryCatalogRepository,
+  InMemoryCollectionRepository,
   InMemoryHealthChecker,
   InMemoryOutboxEventRepository,
+  InMemoryPersonalLibraryRepository,
   InMemoryProviderOpsRepository,
   InMemorySessionRepository,
   InMemoryTokenService,
@@ -39,12 +41,15 @@ function createTestHarness(extraEnv: Record<string, string> = {}) {
   const auditRepo = new InMemoryAuditEventRepository();
   const logger = new SilentLogger();
 
+  const catalogRepo = new InMemoryCatalogRepository();
   const { container, pino } = createApiContainer(env, {
     userRepository: userRepo,
     sessionRepository: sessionRepo,
     auditEventRepository: auditRepo,
-    catalogRepository: new InMemoryCatalogRepository(),
+    catalogRepository: catalogRepo,
     providerOpsRepository: new InMemoryProviderOpsRepository(),
+    personalLibraryRepository: new InMemoryPersonalLibraryRepository(catalogRepo),
+    collectionRepository: new InMemoryCollectionRepository(catalogRepo, userRepo),
     cacheService: new InMemoryCacheService(),
     passwordHasher: new FastPasswordHasher(),
     tokenService: new InMemoryTokenService(env.SESSION_TOKEN_PEPPER),
