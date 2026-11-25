@@ -36,6 +36,7 @@ COPY packages/contracts packages/contracts
 COPY packages/application packages/application
 COPY packages/db packages/db
 COPY packages/integrations packages/integrations
+COPY packages/testing packages/testing
 COPY apps/api apps/api
 COPY apps/worker apps/worker
 
