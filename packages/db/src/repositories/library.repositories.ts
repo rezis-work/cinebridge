@@ -556,7 +556,7 @@ export class PrismaCollectionRepository implements CollectionRepository {
     type?: CollectionType;
     includeArchived?: boolean;
     limit: number;
-  }): Promise<Array<Collection & { itemCount: number }>> {
+  }): Promise<Array<Collection & { itemCount: number; previewPosters: string[] }>> {
     const rows = await this.prisma.collection.findMany({
       where: {
         ...(params.type ? { type: params.type } : {}),
@@ -573,6 +573,14 @@ export class PrismaCollectionRepository implements CollectionRepository {
       },
       include: {
         _count: { select: { items: { where: { isTombstoned: false } } } },
+        items: {
+          where: { isTombstoned: false, titleId: { not: null } },
+          orderBy: { position: "asc" },
+          take: 4,
+          include: {
+            title: { include: { mediaAssets: { where: { kind: "POSTER" }, take: 1 } } },
+          },
+        },
       },
       orderBy: [{ isPinned: "desc" }, { updatedAt: "desc" }],
       take: params.limit,
@@ -581,6 +589,9 @@ export class PrismaCollectionRepository implements CollectionRepository {
     return rows.map((row) => ({
       ...mapCollection(row),
       itemCount: row._count.items,
+      previewPosters: row.items
+        .map((i) => i.title?.mediaAssets[0]?.sourceUrl ?? null)
+        .filter((u): u is string => Boolean(u)),
     }));
   }
 
@@ -590,7 +601,7 @@ export class PrismaCollectionRepository implements CollectionRepository {
     cursor?: string;
     limit: number;
   }): Promise<{
-    items: Array<Collection & { itemCount: number }>;
+    items: Array<Collection & { itemCount: number; previewPosters: string[] }>;
     nextCursor: string | null;
   }> {
     const offset = params.cursor ? Math.max(0, Number.parseInt(params.cursor, 10) || 0) : 0;
@@ -610,6 +621,14 @@ export class PrismaCollectionRepository implements CollectionRepository {
       },
       include: {
         _count: { select: { items: { where: { isTombstoned: false } } } },
+        items: {
+          where: { isTombstoned: false, titleId: { not: null } },
+          orderBy: { position: "asc" },
+          take: 4,
+          include: {
+            title: { include: { mediaAssets: { where: { kind: "POSTER" }, take: 1 } } },
+          },
+        },
       },
       orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       skip: offset,
@@ -621,6 +640,9 @@ export class PrismaCollectionRepository implements CollectionRepository {
       items: rows.slice(0, params.limit).map((r) => ({
         ...mapCollection(r),
         itemCount: r._count.items,
+        previewPosters: r.items
+          .map((i) => i.title?.mediaAssets[0]?.sourceUrl ?? null)
+          .filter((u): u is string => Boolean(u)),
       })),
       nextCursor: hasMore ? String(offset + params.limit) : null,
     };

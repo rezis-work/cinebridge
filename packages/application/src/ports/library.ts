@@ -110,14 +110,14 @@ export interface CollectionRepository {
     type?: CollectionType;
     includeArchived?: boolean;
     limit: number;
-  }): Promise<Array<Collection & { itemCount: number }>>;
+  }): Promise<Array<Collection & { itemCount: number; previewPosters?: string[] }>>;
   listPublic(params: {
     q?: string;
     tag?: string;
     cursor?: string;
     limit: number;
   }): Promise<{
-    items: Array<Collection & { itemCount: number }>;
+    items: Array<Collection & { itemCount: number; previewPosters?: string[] }>;
     nextCursor: string | null;
   }>;
   update(collectionId: string, input: UpdateCollectionData, now: Date): Promise<Collection>;

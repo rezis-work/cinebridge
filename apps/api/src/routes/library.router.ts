@@ -25,7 +25,9 @@ import type {
 
 const UuidParamSchema = z.string().uuid();
 
-function mapCollectionSummary(col: Collection & { itemCount?: number }) {
+function mapCollectionSummary(
+  col: Collection & { itemCount?: number; previewPosters?: string[] },
+) {
   return {
     id: col.id,
     ownerId: col.ownerId,
@@ -43,6 +45,7 @@ function mapCollectionSummary(col: Collection & { itemCount?: number }) {
     smartFilter: col.smartFilter,
     challengeConfig: col.challengeConfig,
     ...(col.itemCount !== undefined ? { itemCount: col.itemCount } : {}),
+    previewPosters: col.previewPosters ?? [],
     createdAt: col.createdAt.toISOString(),
     updatedAt: col.updatedAt.toISOString(),
   };
@@ -67,6 +70,7 @@ function mapCollectionItem(item: CollectionItem) {
           canonicalTitle: item.title.canonicalTitle,
           slug: item.title.slug,
           releaseYear: item.title.releaseYear,
+          runtimeMinutes: item.title.runtimeMinutes,
           posterUrl: item.title.posterUrl,
           originCountries: item.title.originCountries,
           genres: item.title.genres,

@@ -408,8 +408,8 @@ export class InMemoryCollectionRepository implements CollectionRepository {
     type?: CollectionType;
     includeArchived?: boolean;
     limit: number;
-  }): Promise<Array<Collection & { itemCount: number }>> {
-    const out: Array<Collection & { itemCount: number }> = [];
+  }): Promise<Array<Collection & { itemCount: number; previewPosters: string[] }>> {
+    const out: Array<Collection & { itemCount: number; previewPosters: string[] }> = [];
     for (const col of this.collections.values()) {
       if (params.type && col.type !== params.type) continue;
       if (!params.includeArchived && col.isArchived) continue;
@@ -420,8 +420,12 @@ export class InMemoryCollectionRepository implements CollectionRepository {
           (m) => m.userId === params.userId && m.status === "ACCEPTED",
         );
       if (isOwner || isAcceptedMember) {
-        const count = (this.items.get(col.id) ?? []).filter((i) => !i.isTombstoned).length;
-        out.push({ ...col, itemCount: count });
+        const activeItems = (this.items.get(col.id) ?? []).filter((i) => !i.isTombstoned);
+        const previewPosters = activeItems
+          .map((i) => i.title?.posterUrl ?? null)
+          .filter((u): u is string => Boolean(u))
+          .slice(0, 4);
+        out.push({ ...col, itemCount: activeItems.length, previewPosters });
       }
     }
     return out
@@ -438,7 +442,7 @@ export class InMemoryCollectionRepository implements CollectionRepository {
     cursor?: string;
     limit: number;
   }): Promise<{
-    items: Array<Collection & { itemCount: number }>;
+    items: Array<Collection & { itemCount: number; previewPosters: string[] }>;
     nextCursor: string | null;
   }> {
     const q = params.q?.toLowerCase();
@@ -457,10 +461,17 @@ export class InMemoryCollectionRepository implements CollectionRepository {
     const sliced = list.slice(offset, offset + params.limit + 1);
     const hasMore = sliced.length > params.limit;
     return {
-      items: sliced.slice(0, params.limit).map((c) => ({
-        ...c,
-        itemCount: (this.items.get(c.id) ?? []).filter((i) => !i.isTombstoned).length,
-      })),
+      items: sliced.slice(0, params.limit).map((c) => {
+        const activeItems = (this.items.get(c.id) ?? []).filter((i) => !i.isTombstoned);
+        return {
+          ...c,
+          itemCount: activeItems.length,
+          previewPosters: activeItems
+            .map((i) => i.title?.posterUrl ?? null)
+            .filter((u): u is string => Boolean(u))
+            .slice(0, 4),
+        };
+      }),
       nextCursor: hasMore ? String(offset + params.limit) : null,
     };
   }
