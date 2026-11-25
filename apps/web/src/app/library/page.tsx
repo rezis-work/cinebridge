@@ -39,6 +39,7 @@ import {
   type WatchStatus,
 } from "@/components/library/types";
 import { apiRequest } from "@/lib/api-client";
+import { getCookie, setPreferenceCookie } from "@/lib/cookies";
 
 type SortMode =
   | "UPDATED_DESC"
@@ -80,8 +81,47 @@ export default function LibraryPage() {
   const [ratingFilter, setRatingFilter] = useState<RatingFilter>("ALL");
   const [genreFilter, setGenreFilter] = useState("");
   const [maxRuntimeFilter, setMaxRuntimeFilter] = useState<number | null>(null);
-  const [sortMode, setSortMode] = useState<SortMode>("UPDATED_DESC");
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [sortMode, setSortModeState] = useState<SortMode>("UPDATED_DESC");
+  const [viewMode, setViewModeState] = useState<"grid" | "list">("grid");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const savedView = getCookie("cb_library_view") || window.localStorage.getItem("cb_library_view");
+    if (savedView === "grid" || savedView === "list") {
+      setViewModeState(savedView);
+    }
+    const savedSort = getCookie("cb_library_sort") || window.localStorage.getItem("cb_library_sort");
+    if (
+      savedSort === "UPDATED_DESC" ||
+      savedSort === "RATING_DESC" ||
+      savedSort === "RUNTIME_ASC" ||
+      savedSort === "RUNTIME_DESC" ||
+      savedSort === "YEAR_DESC" ||
+      savedSort === "TITLE_ASC"
+    ) {
+      setSortModeState(savedSort);
+    }
+  }, []);
+
+  const setViewMode = useCallback((mode: "grid" | "list") => {
+    setViewModeState(mode);
+    setPreferenceCookie("cb_library_view", mode, 180);
+    try {
+      window.localStorage.setItem("cb_library_view", mode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const setSortMode = useCallback((mode: SortMode) => {
+    setSortModeState(mode);
+    setPreferenceCookie("cb_library_sort", mode, 180);
+    try {
+      window.localStorage.setItem("cb_library_sort", mode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const showToast = useCallback((message: string, tone: "success" | "error" = "success") => {
     setToast({ message, tone });

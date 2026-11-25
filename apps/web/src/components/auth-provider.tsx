@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { apiRequest, setStoredToken } from "@/lib/api-client";
+import { getCookie, setPreferenceCookie } from "@/lib/cookies";
 import type { LocaleCode } from "@/lib/i18n";
 import type { CurrentAccountDto } from "@/lib/types";
 
@@ -34,8 +35,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const saved = window.localStorage.getItem("cb_locale");
-      if (saved === "ka" || saved === "en") setLocaleState(saved);
+      const cookieLocale = getCookie("cb_locale");
+      const savedLocale = cookieLocale || window.localStorage.getItem("cb_locale");
+      if (savedLocale === "ka" || savedLocale === "en") setLocaleState(savedLocale);
+
+      const cookieCountry = getCookie("cb_country");
+      const savedCountry = cookieCountry || window.localStorage.getItem("cb_country");
+      if (savedCountry && /^[A-Z]{2}$/.test(savedCountry.toUpperCase())) {
+        setCountryState(savedCountry.toUpperCase());
+      }
     }
   }, []);
 
@@ -44,10 +52,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const me = await apiRequest<CurrentAccountDto>("/v1/me");
       setAccount(me);
       if (me.preference.countryCode) {
-        setCountryState(me.preference.countryCode);
+        const upper = me.preference.countryCode.toUpperCase();
+        setCountryState(upper);
+        setPreferenceCookie("cb_country", upper, 365);
+        const cur = upper === "GE" ? "GEL" : upper === "GB" ? "GBP" : upper === "DE" ? "EUR" : "USD";
+        setPreferenceCookie("cb_currency", cur, 365);
       }
       if (me.preference.locale === "ka" || me.preference.locale === "en") {
         setLocaleState(me.preference.locale);
+        setPreferenceCookie("cb_locale", me.preference.locale, 365);
       }
     } catch {
       setAccount(null);
@@ -63,13 +76,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const setCountry = useCallback(
     (code: string) => {
       const upper = code.toUpperCase();
+      const currency =
+        upper === "GE" ? "GEL" : upper === "GB" ? "GBP" : upper === "DE" ? "EUR" : "USD";
       setCountryState(upper);
+      setPreferenceCookie("cb_country", upper, 365);
+      setPreferenceCookie("cb_currency", currency, 365);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem("cb_country", upper);
+        } catch {
+          // Ignore storage failures
+        }
+      }
       if (account) {
         void apiRequest<CurrentAccountDto>("/v1/me/preferences", {
           method: "PATCH",
           body: JSON.stringify({
             countryCode: upper,
-            currencyCode: upper === "GE" ? "GEL" : "USD",
+            currencyCode: currency,
           }),
         })
           .then((updated) => setAccount(updated))
@@ -82,8 +106,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const setLocale = useCallback(
     (loc: LocaleCode) => {
       setLocaleState(loc);
+      setPreferenceCookie("cb_locale", loc, 365);
       if (typeof window !== "undefined") {
-        window.localStorage.setItem("cb_locale", loc);
+        try {
+          window.localStorage.setItem("cb_locale", loc);
+        } catch {
+          // Ignore storage failures
+        }
       }
       if (account) {
         void apiRequest<CurrentAccountDto>("/v1/me/preferences", {

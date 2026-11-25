@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Clapperboard, Download, Share, X } from "lucide-react";
+import { getCookie, readStoredConsent, setPreferenceCookie } from "@/lib/cookies";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -12,6 +13,7 @@ interface PwaContextValue {
   canInstall: boolean;
   isInstalled: boolean;
   isIosSafari: boolean;
+  isMobileDevice: boolean;
   promptInstall: () => Promise<void>;
 }
 
@@ -19,20 +21,36 @@ const PwaContext = createContext<PwaContextValue>({
   canInstall: false,
   isInstalled: false,
   isIosSafari: false,
+  isMobileDevice: false,
   promptInstall: async () => undefined,
 });
 
 const DISMISS_STORAGE_KEY = "cb_pwa_install_dismissed_at";
+const DISMISS_COOKIE_KEY = "cb_pwa_dismissed";
 const DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+function detectMobileDevice(): boolean {
+  if (typeof window === "undefined") return false;
+  const ua = window.navigator.userAgent || "";
+  const isMobileUa =
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+  const isIpadOs =
+    window.navigator.platform === "MacIntel" && window.navigator.maxTouchPoints > 1;
+  const isSmallCoarsePointer =
+    window.matchMedia("(pointer: coarse)").matches &&
+    window.matchMedia("(max-width: 1024px)").matches;
+  return isMobileUa || isIpadOs || isSmallCoarsePointer;
+}
 
 export function PwaProvider({ children }: { children: React.ReactNode }) {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIosSafari, setIsIosSafari] = useState(false);
+  const [isMobileDevice, setIsMobileDevice] = useState(false);
   const [showBanner, setShowBanner] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
 
-  // Register Service Worker & detect installed standalone / iOS Safari state
+  // Register Service Worker & detect mobile-only PWA installability
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -41,6 +59,14 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
     setIsInstalled(standalone);
 
+    const mobile = detectMobileDevice();
+    setIsMobileDevice(mobile);
+
+    // Only register mobile PWA install prompts on mobile devices
+    if (!mobile) {
+      return;
+    }
+
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
         // Ignore SW registration failures in unsupported/private contexts
@@ -48,21 +74,28 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     }
 
     const ua = window.navigator.userAgent;
-    const isIos = /iPad|iPhone|iPod/.test(ua);
+    const isIos =
+      /iPad|iPhone|iPod/.test(ua) ||
+      (window.navigator.platform === "MacIntel" && window.navigator.maxTouchPoints > 1);
     const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
     const iosSafari = isIos && isSafari && !standalone;
     setIsIosSafari(iosSafari);
 
-    // Check whether user recently dismissed the install prompt
+    // Check whether user recently dismissed the install prompt (cookie or localStorage)
     let recentlyDismissed = false;
     try {
-      const ts = Number(window.localStorage.getItem(DISMISS_STORAGE_KEY) || "0");
+      const cookieTs = Number(getCookie(DISMISS_COOKIE_KEY) || "0");
+      const lsTs = Number(window.localStorage.getItem(DISMISS_STORAGE_KEY) || "0");
+      const ts = Math.max(cookieTs, lsTs);
       recentlyDismissed = ts > 0 && Date.now() - ts < DISMISS_TTL_MS;
     } catch {
       recentlyDismissed = false;
     }
 
-    if (iosSafari && !recentlyDismissed) {
+    // Avoid overlapping with the first-visit Cookie consent banner
+    const consentAlreadySet = readStoredConsent() !== null;
+
+    if (iosSafari && !recentlyDismissed && consentAlreadySet) {
       const timer = setTimeout(() => setShowBanner(true), 2500);
       return () => clearTimeout(timer);
     }
@@ -70,7 +103,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
-      if (!recentlyDismissed && !standalone) {
+      if (!recentlyDismissed && !standalone && readStoredConsent() !== null) {
         setShowBanner(true);
       }
     };
@@ -93,14 +126,17 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   const dismissBanner = useCallback(() => {
     setShowBanner(false);
     setShowIosGuide(false);
+    const now = String(Date.now());
+    setPreferenceCookie(DISMISS_COOKIE_KEY, now, 7);
     try {
-      window.localStorage.setItem(DISMISS_STORAGE_KEY, String(Date.now()));
+      window.localStorage.setItem(DISMISS_STORAGE_KEY, now);
     } catch {
       // Ignore storage failures
     }
   }, []);
 
   const promptInstall = useCallback(async () => {
+    if (!isMobileDevice) return;
     if (deferredPrompt) {
       await deferredPrompt.prompt();
       const choice = await deferredPrompt.userChoice;
@@ -115,20 +151,24 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       setShowIosGuide(true);
       setShowBanner(true);
     }
-  }, [deferredPrompt, isIosSafari]);
+  }, [deferredPrompt, isIosSafari, isMobileDevice]);
 
-  const canInstall = !isInstalled && (Boolean(deferredPrompt) || isIosSafari);
+  // Strictly mobile-only: desktop never gets PWA prompts or buttons
+  const canInstall =
+    isMobileDevice && !isInstalled && (Boolean(deferredPrompt) || isIosSafari);
 
   return (
-    <PwaContext.Provider value={{ canInstall, isInstalled, isIosSafari, promptInstall }}>
+    <PwaContext.Provider
+      value={{ canInstall, isInstalled, isIosSafari, isMobileDevice, promptInstall }}
+    >
       {children}
 
-      {/* Sleek Dismissible Mobile/Desktop PWA Install Banner */}
+      {/* Mobile-only Dismissible PWA Install Banner */}
       {showBanner && canInstall && (
         <div
           role="dialog"
-          aria-label="Install CineBridge app"
-          className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-2xl border border-amber-400/35 bg-[#0e121c] p-4 shadow-2xl shadow-black/80 sm:inset-x-auto sm:bottom-5 sm:right-5"
+          aria-label="Install CineBridge mobile app"
+          className="fixed inset-x-3 bottom-3 z-40 mx-auto max-w-md rounded-2xl border border-amber-400/35 bg-[#0e121c] p-4 shadow-2xl shadow-black/80 lg:hidden"
           style={{ marginBottom: "env(safe-area-inset-bottom, 0px)" }}
         >
           <div className="flex items-start gap-3">

@@ -275,19 +275,8 @@ export function Navbar() {
           </div>
         </nav>
 
-        {/* Right Controls: Install PWA + Locale/Region Pill + User Avatar Menu */}
+        {/* Right Controls: Locale/Region Pill + User Avatar Menu */}
         <div className="flex items-center gap-2">
-          {canInstall && (
-            <button
-              type="button"
-              onClick={() => void promptInstall()}
-              className="hidden items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/25 md:inline-flex"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              Install App
-            </button>
-          )}
-
           {/* Locale & Region Popover */}
           <div className="relative">
             <button
