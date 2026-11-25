@@ -368,7 +368,8 @@ export function createApiContainer(
     container.bind<CacheService>(TYPES.CacheService).toConstantValue(overrides.cacheService);
   } else {
     redis =
-      overrides.redis ?? new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
+      overrides.redis ??
+      new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, family: 0 });
     container.bind<CacheService>(TYPES.CacheService).toConstantValue(new RedisCacheService(redis));
   }
 

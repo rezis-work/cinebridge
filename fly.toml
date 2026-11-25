@@ -1,0 +1,60 @@
+app = "cinebridge-api"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  release_command = "pnpm --filter @cinebridge/db db:migrate:deploy"
+
+[env]
+  NODE_ENV = "production"
+  LOG_LEVEL = "info"
+  API_HOST = "0.0.0.0"
+  API_PORT = "4000"
+  APP_BASE_URL = "https://cinebridge-api.fly.dev"
+  CORS_ORIGINS = "https://cinebridge-api.fly.dev,http://localhost:3000"
+  COOKIE_SECURE = "true"
+  ADMIN_REQUIRE_MFA = "false"
+  SESSION_COOKIE_NAME = "cb_session"
+  SESSION_TTL_SECONDS = "604800"
+  COMMERCIAL_MODE = "false"
+  TMDB_API_BASE_URL = "https://api.themoviedb.org/3"
+  TVMAZE_API_BASE_URL = "https://api.tvmaze.com"
+  WATCHMODE_API_BASE_URL = "https://api.watchmode.com/v1"
+  YOUTUBE_API_BASE_URL = "https://www.googleapis.com/youtube/v3"
+  OPENAI_API_BASE_URL = "https://api.openai.com/v1"
+  OPENAI_MODEL = "gpt-4o-mini"
+  OPENAI_EMBEDDING_MODEL = "text-embedding-3-small"
+  UPSTASH_VECTOR_NAMESPACE = "catalog-titles"
+  AI_DAILY_REQUEST_LIMIT = "50"
+  AI_DAILY_TOKEN_LIMIT = "100000"
+  OUTBOX_POLL_INTERVAL_MS = "2000"
+  OUTBOX_BATCH_SIZE = "25"
+  TMDB_COMMERCIAL_LICENSED = "false"
+  TVMAZE_COMMERCIAL_LICENSED = "false"
+  WATCHMODE_COMMERCIAL_LICENSED = "false"
+
+[processes]
+  app = "node apps/api/dist/index.js"
+  worker = "node apps/worker/dist/index.js"
+
+[http_service]
+  internal_port = 4000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

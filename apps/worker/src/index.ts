@@ -28,7 +28,11 @@ async function main() {
   const connection = {
     host: redisUrl.hostname,
     port: Number(redisUrl.port || 6379),
+    ...(redisUrl.username ? { username: decodeURIComponent(redisUrl.username) } : {}),
     ...(redisUrl.password ? { password: decodeURIComponent(redisUrl.password) } : {}),
+    ...(redisUrl.protocol === "rediss:" ? { tls: {} } : {}),
+    family: 0,
+    maxRetriesPerRequest: null,
   };
 
   const domainWorker = createDomainEventsWorker(connection, dlqQueue!, logger);
