@@ -70,3 +70,6 @@ jobs:
 
       - name: Integration tests
         run: pnpm test:integration
+
+      - name: Seed database check
+        run: pnpm db:seed

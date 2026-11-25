@@ -12,6 +12,7 @@ import {
   type AuthenticateSessionUseCase,
   type CinemaDiaryUseCase,
   type CollectionUseCase,
+  type DiscoveryEnrichmentUseCase,
   type GetAdminStatusUseCase,
   type GetCurrentUserUseCase,
   type GetSeriesSeasonsUseCase,
@@ -104,12 +105,16 @@ export function createExpressApp(
       rotateSessionUseCase: container.get<RotateSessionUseCase>(TYPES.RotateSessionUseCase),
       getCurrentUserUseCase: container.get<GetCurrentUserUseCase>(TYPES.GetCurrentUserUseCase),
       getAdminStatusUseCase: container.get<GetAdminStatusUseCase>(TYPES.GetAdminStatusUseCase),
+      discoveryEnrichmentUseCase: container.get<DiscoveryEnrichmentUseCase>(
+        TYPES.DiscoveryEnrichmentUseCase,
+      ),
     }),
   );
 
   app.use(
     createCatalogRouter({
       requireAuth,
+      optionalAuth,
       searchCatalogUseCase: container.get<SearchCatalogUseCase>(TYPES.SearchCatalogUseCase),
       getTrendingTitlesUseCase: container.get<GetTrendingTitlesUseCase>(
         TYPES.GetTrendingTitlesUseCase,
@@ -122,6 +127,9 @@ export function createExpressApp(
         TYPES.GetUpcomingEpisodesUseCase,
       ),
       adminCatalogOpsUseCase: container.get<AdminCatalogOpsUseCase>(TYPES.AdminCatalogOpsUseCase),
+      discoveryEnrichmentUseCase: container.get<DiscoveryEnrichmentUseCase>(
+        TYPES.DiscoveryEnrichmentUseCase,
+      ),
     }),
   );
 

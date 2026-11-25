@@ -126,12 +126,51 @@ export interface TVProvider extends ProviderDescriptor {
   getScheduledSeries(opts?: { dateIso?: string; limit?: number }): Promise<NormalizedTitleInput[]>;
 }
 
+export interface NormalizedOfferInput {
+  serviceKey: string;
+  serviceName: string;
+  serviceLogoUrl?: string | null;
+  serviceHomeUrl?: string | null;
+  countryCode: string;
+  offerType: "SUBSCRIPTION" | "RENT" | "BUY" | "FREE";
+  priceMinor: number | null;
+  currencyCode: string | null;
+  quality: string | null;
+  deepLinkUrl: string;
+  provider: string;
+  attributionText: string;
+  lastCheckedAt: Date;
+  leavingAt?: Date | null;
+}
+
+export interface NormalizedTrailerInput {
+  provider: string;
+  externalVideoId: string;
+  title: string;
+  embedUrl: string;
+  channelName: string | null;
+  language: string | null;
+  captionsAvailable: boolean;
+  isOfficial: boolean;
+  attributionText: string;
+  fetchedAt: Date;
+}
+
 export interface AvailabilityProvider extends ProviderDescriptor {
-  getOffersForTitle(externalId: string, countryCode: string): Promise<unknown[]>;
+  getOffersForTitle(params: {
+    imdbId?: string | null;
+    tmdbId?: string | null;
+    countryCode: string;
+  }): Promise<NormalizedOfferInput[]>;
 }
 
 export interface TrailerProvider extends ProviderDescriptor {
-  getOfficialTrailers(titleQuery: string): Promise<unknown[]>;
+  getOfficialTrailers(params: {
+    title: string;
+    releaseYear?: number | null;
+    language?: string;
+    limit?: number;
+  }): Promise<NormalizedTrailerInput[]>;
 }
 
 export interface CinemaProvider extends ProviderDescriptor {

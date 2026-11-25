@@ -7,6 +7,7 @@ import {
   CatalogProviderRegistry,
   CinemaDiaryUseCase,
   CollectionUseCase,
+  DiscoveryEnrichmentUseCase,
   GetAdminStatusUseCase,
   GetCurrentUserUseCase,
   GetSeriesSeasonsUseCase,
@@ -24,12 +25,14 @@ import {
   TYPES,
   type AuthConfig,
   type AuditEventRepository,
+  type AvailabilityProvider,
   type CacheService,
   type CatalogRepository,
   type CatalogRuntimeConfig,
   type Clock,
   type CollectionRepository,
   type DiaryRepository,
+  type DiscoveryRepository,
   type HealthChecker,
   type Logger,
   type MalwareScanner,
@@ -42,6 +45,7 @@ import {
   type StorageConfig,
   type StorageProvider,
   type TokenService,
+  type TrailerProvider,
   type TVProvider,
   type UserRepository,
 } from "@cinebridge/application";
@@ -53,6 +57,7 @@ import {
   PrismaCatalogRepository,
   PrismaCollectionRepository,
   PrismaDiaryRepository,
+  PrismaDiscoveryRepository,
   PrismaHealthChecker,
   PrismaPersonalLibraryRepository,
   PrismaProviderOpsRepository,
@@ -67,6 +72,8 @@ import {
   SignatureMalwareScanner,
   TmdbMovieMetadataProvider,
   TvMazeProvider,
+  WatchmodeAvailabilityProvider,
+  YouTubeTrailerProvider,
 } from "@cinebridge/integrations";
 import {
   Argon2PasswordHasher,
@@ -87,6 +94,7 @@ export interface ApiContainerOverrides {
   personalLibraryRepository?: PersonalLibraryRepository;
   collectionRepository?: CollectionRepository;
   diaryRepository?: DiaryRepository;
+  discoveryRepository?: DiscoveryRepository;
   cacheService?: CacheService;
   storageProvider?: StorageProvider;
   storageConfig?: StorageConfig;
@@ -94,6 +102,8 @@ export interface ApiContainerOverrides {
   malwareScanner?: MalwareScanner;
   movieProviders?: MovieMetadataProvider[];
   tvProviders?: TVProvider[];
+  availabilityProviders?: AvailabilityProvider[];
+  trailerProviders?: TrailerProvider[];
   passwordHasher?: PasswordHasher;
   tokenService?: TokenService;
   clock?: Clock;
@@ -156,13 +166,15 @@ export function createApiContainer(
     overrides.personalLibraryRepository && overrides.collectionRepository,
   );
   const usingCustomDiaryRepo = Boolean(overrides.diaryRepository);
+  const usingCustomDiscoveryRepo = Boolean(overrides.discoveryRepository);
 
   let prisma: PrismaClient | null = null;
   if (
     !usingCustomIamRepos ||
     !usingCustomCatalogRepos ||
     !usingCustomLibraryRepos ||
-    !usingCustomDiaryRepo
+    !usingCustomDiaryRepo ||
+    !usingCustomDiscoveryRepo
   ) {
     prisma = overrides.prisma ?? createPrismaClient(env.DATABASE_URL);
     container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
@@ -218,6 +230,14 @@ export function createApiContainer(
       .toConstantValue(overrides.diaryRepository!);
   } else {
     container.bind<DiaryRepository>(TYPES.DiaryRepository).to(PrismaDiaryRepository);
+  }
+
+  if (usingCustomDiscoveryRepo) {
+    container
+      .bind<DiscoveryRepository>(TYPES.DiscoveryRepository)
+      .toConstantValue(overrides.discoveryRepository!);
+  } else {
+    container.bind<DiscoveryRepository>(TYPES.DiscoveryRepository).to(PrismaDiscoveryRepository);
   }
 
   container
@@ -279,6 +299,27 @@ export function createApiContainer(
     container.bind<TVProvider>(TYPES.TVProvider).toConstantValue(provider);
   }
 
+  const availabilityProviders = overrides.availabilityProviders ?? [
+    new WatchmodeAvailabilityProvider({
+      apiKey: env.WATCHMODE_API_KEY,
+      baseUrl: env.WATCHMODE_API_BASE_URL,
+      commercialAllowed: false,
+    }),
+  ];
+  for (const provider of availabilityProviders) {
+    container.bind<AvailabilityProvider>(TYPES.AvailabilityProvider).toConstantValue(provider);
+  }
+
+  const trailerProviders = overrides.trailerProviders ?? [
+    new YouTubeTrailerProvider({
+      apiKey: env.YOUTUBE_API_KEY,
+      baseUrl: env.YOUTUBE_API_BASE_URL,
+    }),
+  ];
+  for (const provider of trailerProviders) {
+    container.bind<TrailerProvider>(TYPES.TrailerProvider).toConstantValue(provider);
+  }
+
   container
     .bind<CatalogProviderRegistry>(TYPES.CatalogProviderRegistry)
     .to(CatalogProviderRegistry);
@@ -316,6 +357,11 @@ export function createApiContainer(
 
   // Cinema Diary Use Case
   container.bind<CinemaDiaryUseCase>(TYPES.CinemaDiaryUseCase).to(CinemaDiaryUseCase);
+
+  // Discovery Enrichment Use Case
+  container
+    .bind<DiscoveryEnrichmentUseCase>(TYPES.DiscoveryEnrichmentUseCase)
+    .to(DiscoveryEnrichmentUseCase);
 
   return { container, prisma, redis, pino: pinoInstance };
 }

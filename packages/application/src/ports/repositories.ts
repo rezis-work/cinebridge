@@ -30,6 +30,15 @@ export interface CreateUserAccountInput {
   };
 }
 
+export interface UpdatePreferencesInput {
+  locale?: string;
+  countryCode?: string;
+  currencyCode?: string;
+  timezone?: string;
+  defaultDiaryVisibility?: Visibility;
+  selectedStreamingServices?: string[];
+}
+
 export interface UserRepository {
   findAccountById(userId: string): Promise<UserAccount | null>;
   findAccountByEmail(email: string): Promise<UserAccount | null>;
@@ -37,6 +46,7 @@ export interface UserRepository {
   existsByEmail(email: string): Promise<boolean>;
   existsByUsername(username: string): Promise<boolean>;
   createAccountWithOutbox(input: CreateUserAccountInput): Promise<UserAccount>;
+  updatePreferences(userId: string, input: UpdatePreferencesInput): Promise<UserAccount | null>;
 }
 
 export interface CreateSessionInput {

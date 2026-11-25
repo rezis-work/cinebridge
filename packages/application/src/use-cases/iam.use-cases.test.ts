@@ -73,12 +73,14 @@ describe("IAM use cases (constructor DI isolation)", () => {
             timezone: input.timezone,
             allowAiDiaryUsage: false,
             defaultDiaryVisibility: input.defaultDiaryVisibility,
+            selectedStreamingServices: [],
             updatedAt: now,
           },
         };
         accounts.set(id, account);
         return account;
       },
+      updatePreferences: async () => null,
     };
 
     const sessionRepo: SessionRepository = {

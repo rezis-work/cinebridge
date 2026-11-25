@@ -92,9 +92,10 @@ model Preference {
   countryCode            String     @default("US") @map("country_code") @db.VarChar(2)
   currencyCode           String     @default("USD") @map("currency_code") @db.VarChar(3)
   timezone               String     @default("UTC") @db.VarChar(64)
-  allowAiDiaryUsage      Boolean    @default(false) @map("allow_ai_diary_usage")
-  defaultDiaryVisibility Visibility @default(PRIVATE) @map("default_diary_visibility")
-  updatedAt              DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  allowAiDiaryUsage         Boolean    @default(false) @map("allow_ai_diary_usage")
+  defaultDiaryVisibility    Visibility @default(PRIVATE) @map("default_diary_visibility")
+  selectedStreamingServices String[]   @default([]) @map("selected_streaming_services")
+  updatedAt                 DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -267,6 +268,8 @@ model Title {
   collectionItems     CollectionItem[]
   screenings          Screening[]
   cinemaVisits        CinemaVisit[]
+  availabilityOffers  AvailabilityOffer[]
+  trailers            TitleTrailer[]
 
   @@index([type, isTombstoned, popularityScore(sort: Desc)])
   @@index([releaseYear])
@@ -901,4 +904,74 @@ model VisitInvite {
   @@unique([visitId, inviteeUserId])
   @@index([inviteeUserId, status])
   @@map("visit_invites")
+}
+
+// ============================================================
+// Phase 5: Country-Aware Streaming Availability & Trailers
+// ============================================================
+
+enum OfferType {
+  SUBSCRIPTION
+  RENT
+  BUY
+  FREE
+}
+
+model StreamingService {
+  id                 String   @id @default(uuid()) @db.Uuid
+  providerKey        String   @unique @map("provider_key") @db.VarChar(64)
+  name               String   @db.VarChar(120)
+  logoUrl            String?  @map("logo_url") @db.VarChar(1024)
+  homeUrl            String?  @map("home_url") @db.VarChar(1024)
+  supportedCountries String[] @default([]) @map("supported_countries")
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  offers AvailabilityOffer[]
+
+  @@map("streaming_services")
+}
+
+model AvailabilityOffer {
+  id              String    @id @default(uuid()) @db.Uuid
+  titleId         String    @map("title_id") @db.Uuid
+  serviceId       String    @map("service_id") @db.Uuid
+  countryCode     String    @map("country_code") @db.VarChar(2)
+  offerType       OfferType @map("offer_type")
+  priceMinor      Int?      @map("price_minor")
+  currencyCode    String?   @map("currency_code") @db.VarChar(3)
+  quality         String?   @db.VarChar(32)
+  deepLinkUrl     String    @map("deep_link_url") @db.VarChar(1024)
+  provider        String    @db.VarChar(64)
+  attributionText String    @map("attribution_text") @db.VarChar(512)
+  lastCheckedAt   DateTime  @default(now()) @map("last_checked_at") @db.Timestamptz(6)
+  leavingAt       DateTime? @map("leaving_at") @db.Timestamptz(6)
+  isAvailable     Boolean   @default(true) @map("is_available")
+
+  title   Title            @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  service StreamingService @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([titleId, serviceId, countryCode, offerType, provider])
+  @@index([titleId, countryCode, isAvailable])
+  @@map("availability_offers")
+}
+
+model TitleTrailer {
+  id                String   @id @default(uuid()) @db.Uuid
+  titleId           String   @map("title_id") @db.Uuid
+  provider          String   @db.VarChar(64)
+  externalVideoId   String   @map("external_video_id") @db.VarChar(64)
+  title             String   @db.VarChar(300)
+  embedUrl          String   @map("embed_url") @db.VarChar(1024)
+  channelName       String?  @map("channel_name") @db.VarChar(200)
+  language          String?  @db.VarChar(12)
+  captionsAvailable Boolean  @default(false) @map("captions_available")
+  isOfficial        Boolean  @default(true) @map("is_official")
+  attributionText   String   @map("attribution_text") @db.VarChar(512)
+  fetchedAt         DateTime @default(now()) @map("fetched_at") @db.Timestamptz(6)
+
+  canonicalTitle Title @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, externalVideoId])
+  @@index([titleId])
+  @@map("title_trailers")
 }

@@ -50,6 +50,7 @@ export interface Preference {
   timezone: string;
   allowAiDiaryUsage: boolean;
   defaultDiaryVisibility: Visibility;
+  selectedStreamingServices: string[];
   updatedAt: Date;
 }
 

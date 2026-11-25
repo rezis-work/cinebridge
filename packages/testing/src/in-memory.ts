@@ -223,6 +223,7 @@ export class InMemoryUserRepository implements UserRepository {
         timezone: input.timezone,
         allowAiDiaryUsage: false,
         defaultDiaryVisibility: input.defaultDiaryVisibility,
+        selectedStreamingServices: [],
         updatedAt: now,
       },
     };
@@ -255,6 +256,27 @@ export class InMemoryUserRepository implements UserRepository {
       account.user.role = role;
       account.user.mfaEnabled = mfaEnabled;
     }
+  }
+
+  async updatePreferences(
+    userId: string,
+    input: {
+      locale?: string;
+      countryCode?: string;
+      currencyCode?: string;
+      timezone?: string;
+      defaultDiaryVisibility?: "PRIVATE" | "UNLISTED" | "FRIENDS" | "PUBLIC";
+      selectedStreamingServices?: string[];
+    },
+  ): Promise<UserAccount | null> {
+    const account = this.accounts.get(userId);
+    if (!account) return null;
+    account.preference = {
+      ...account.preference,
+      ...input,
+      updatedAt: new Date(),
+    };
+    return account;
   }
 }
 

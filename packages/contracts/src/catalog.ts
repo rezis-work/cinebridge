@@ -30,6 +30,21 @@ export const UpcomingEpisodesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 
+export const TitleAvailabilityQuerySchema = z.object({
+  country: z.string().trim().length(2).default("US"),
+  refresh: z
+    .union([z.boolean(), z.string()])
+    .transform((v) => (typeof v === "boolean" ? v : v === "true" || v === "1"))
+    .optional(),
+});
+
+export const TitleTrailersQuerySchema = z.object({
+  refresh: z
+    .union([z.boolean(), z.string()])
+    .transform((v) => (typeof v === "boolean" ? v : v === "true" || v === "1"))
+    .optional(),
+});
+
 export const AdminTriggerSyncRequestSchema = z.object({
   providerId: z.enum(["tmdb", "tvmaze"]),
   mode: z.enum(["trending", "search", "schedule"]).default("trending"),

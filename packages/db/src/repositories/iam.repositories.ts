@@ -56,6 +56,7 @@ function mapAccount(row: AccountQueryResult | null): UserAccount | null {
       timezone: row.preference.timezone,
       allowAiDiaryUsage: row.preference.allowAiDiaryUsage,
       defaultDiaryVisibility: row.preference.defaultDiaryVisibility,
+      selectedStreamingServices: row.preference.selectedStreamingServices,
       updatedAt: row.preference.updatedAt,
     },
   };
@@ -157,6 +158,27 @@ export class PrismaUserRepository implements UserRepository {
       throw new Error("Failed to load created user account relations");
     }
     return mapped;
+  }
+
+  async updatePreferences(
+    userId: string,
+    input: {
+      locale?: string;
+      countryCode?: string;
+      currencyCode?: string;
+      timezone?: string;
+      defaultDiaryVisibility?: "PRIVATE" | "UNLISTED" | "FRIENDS" | "PUBLIC";
+      selectedStreamingServices?: string[];
+    },
+  ): Promise<UserAccount | null> {
+    const existing = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!existing) return null;
+
+    await this.prisma.preference.update({
+      where: { userId },
+      data: input,
+    });
+    return this.findAccountById(userId);
   }
 }
 

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type {
   AdminCatalogOpsUseCase,
+  DiscoveryEnrichmentUseCase,
   GetSeriesSeasonsUseCase,
   GetTitleDetailUseCase,
   GetTrendingTitlesUseCase,
@@ -12,11 +13,16 @@ import {
   AdminResolveMergeReviewRequestSchema,
   AdminTriggerSyncRequestSchema,
   SearchCatalogQuerySchema,
+  TitleAvailabilityQuerySchema,
+  TitleTrailersQuerySchema,
   TrendingCatalogQuerySchema,
   UpcomingEpisodesQuerySchema,
 } from "@cinebridge/contracts";
 import type { TitleSummary } from "@cinebridge/domain";
-import type { createRequireAuthMiddleware } from "../middleware/auth.js";
+import type {
+  createOptionalAuthMiddleware,
+  createRequireAuthMiddleware,
+} from "../middleware/auth.js";
 
 const UuidParamSchema = z.string().uuid();
 
@@ -46,12 +52,14 @@ function mapSummaryDto(item: TitleSummary) {
 
 export interface CatalogRouterDeps {
   requireAuth: ReturnType<typeof createRequireAuthMiddleware>;
+  optionalAuth: ReturnType<typeof createOptionalAuthMiddleware>;
   searchCatalogUseCase: SearchCatalogUseCase;
   getTrendingTitlesUseCase: GetTrendingTitlesUseCase;
   getTitleDetailUseCase: GetTitleDetailUseCase;
   getSeriesSeasonsUseCase: GetSeriesSeasonsUseCase;
   getUpcomingEpisodesUseCase: GetUpcomingEpisodesUseCase;
   adminCatalogOpsUseCase: AdminCatalogOpsUseCase;
+  discoveryEnrichmentUseCase: DiscoveryEnrichmentUseCase;
 }
 
 export function createCatalogRouter(deps: CatalogRouterDeps): Router {
@@ -129,6 +137,78 @@ export function createCatalogRouter(deps: CatalogRouterDeps): Router {
           fetchedAt: p.fetchedAt.toISOString(),
         })),
         relatedTitles: detail.relatedTitles.map(mapSummaryDto),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get(
+    "/v1/catalog/titles/:id/availability",
+    deps.optionalAuth,
+    async (req, res, next) => {
+      try {
+        const id = UuidParamSchema.parse(req.params.id);
+        const query = TitleAvailabilityQuerySchema.parse(req.query);
+        const result = await deps.discoveryEnrichmentUseCase.getAvailabilityForTitle({
+          titleId: id,
+          countryCode: query.country,
+          refresh: query.refresh,
+          viewer: req.principal ?? null,
+        });
+        res.status(200).json({
+          ...result,
+          offers: result.offers.map((o) => ({
+            id: o.id,
+            countryCode: o.countryCode,
+            offerType: o.offerType,
+            priceMinor: o.priceMinor,
+            currencyCode: o.currencyCode,
+            quality: o.quality,
+            deepLinkUrl: o.deepLinkUrl,
+            provider: o.provider,
+            attributionText: o.attributionText,
+            lastCheckedAt: o.lastCheckedAt.toISOString(),
+            leavingAt: o.leavingAt ? o.leavingAt.toISOString() : null,
+            matchesUserSubscription: o.matchesUserSubscription,
+            service: {
+              id: o.service.id,
+              providerKey: o.service.providerKey,
+              name: o.service.name,
+              logoUrl: o.service.logoUrl,
+              homeUrl: o.service.homeUrl,
+            },
+          })),
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.get("/v1/catalog/titles/:id/trailers", async (req, res, next) => {
+    try {
+      const id = UuidParamSchema.parse(req.params.id);
+      const query = TitleTrailersQuerySchema.parse(req.query);
+      const result = await deps.discoveryEnrichmentUseCase.getTrailersForTitle({
+        titleId: id,
+        refresh: query.refresh,
+      });
+      res.status(200).json({
+        ...result,
+        trailers: result.trailers.map((t) => ({
+          id: t.id,
+          provider: t.provider,
+          externalVideoId: t.externalVideoId,
+          title: t.title,
+          embedUrl: t.embedUrl,
+          channelName: t.channelName,
+          language: t.language,
+          captionsAvailable: t.captionsAvailable,
+          isOfficial: t.isOfficial,
+          attributionText: t.attributionText,
+          fetchedAt: t.fetchedAt.toISOString(),
+        })),
       });
     } catch (err) {
       next(err);

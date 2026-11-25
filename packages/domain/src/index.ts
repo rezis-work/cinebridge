@@ -7,3 +7,4 @@ export * from "./library.js";
 export * from "./library-policies.js";
 export * from "./diary.js";
 export * from "./diary-policies.js";
+export * from "./discovery.js";

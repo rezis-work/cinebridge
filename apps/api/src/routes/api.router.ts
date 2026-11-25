@@ -1,6 +1,7 @@
 import { Router, type Response } from "express";
 import type {
   AuthSessionResult,
+  DiscoveryEnrichmentUseCase,
   GetAdminStatusUseCase,
   GetCurrentUserUseCase,
   HealthChecker,
@@ -14,6 +15,7 @@ import {
   buildOpenApiDocument,
   LoginRequestSchema,
   SignUpRequestSchema,
+  UpdatePreferencesRequestSchema,
   type AuthSessionResponse,
   type CurrentUserResponse,
 } from "@cinebridge/contracts";
@@ -47,6 +49,7 @@ function mapAccountResponse(account: UserAccount): CurrentUserResponse {
       timezone: account.preference.timezone,
       allowAiDiaryUsage: account.preference.allowAiDiaryUsage,
       defaultDiaryVisibility: account.preference.defaultDiaryVisibility,
+      selectedStreamingServices: account.preference.selectedStreamingServices,
     },
   };
 }
@@ -91,6 +94,7 @@ export interface RoutesDependencies {
   rotateSessionUseCase: RotateSessionUseCase;
   getCurrentUserUseCase: GetCurrentUserUseCase;
   getAdminStatusUseCase: GetAdminStatusUseCase;
+  discoveryEnrichmentUseCase: DiscoveryEnrichmentUseCase;
 }
 
 export function createApiRouter(deps: RoutesDependencies): Router {
@@ -181,6 +185,16 @@ export function createApiRouter(deps: RoutesDependencies): Router {
     try {
       const account = await deps.getCurrentUserUseCase.execute(req.principal!);
       res.status(200).json(mapAccountResponse(account));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch("/v1/me/preferences", deps.requireAuth, async (req, res, next) => {
+    try {
+      const body = UpdatePreferencesRequestSchema.parse(req.body);
+      const updated = await deps.discoveryEnrichmentUseCase.updatePreferences(req.principal!, body);
+      res.status(200).json(mapAccountResponse(updated));
     } catch (err) {
       next(err);
     }

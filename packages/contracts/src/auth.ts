@@ -39,6 +39,16 @@ export const PreferenceDtoSchema = z.object({
   timezone: z.string(),
   allowAiDiaryUsage: z.boolean(),
   defaultDiaryVisibility: VisibilitySchema,
+  selectedStreamingServices: z.array(z.string()),
+});
+
+export const UpdatePreferencesRequestSchema = z.object({
+  locale: z.string().min(2).max(12).optional(),
+  countryCode: z.string().length(2).optional(),
+  currencyCode: z.string().length(3).optional(),
+  timezone: z.string().min(1).max(64).optional(),
+  defaultDiaryVisibility: VisibilitySchema.optional(),
+  selectedStreamingServices: z.array(z.string().min(1).max(64)).max(30).optional(),
 });
 
 export const CurrentUserResponseSchema = z.object({
