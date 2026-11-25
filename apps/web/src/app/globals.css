@@ -1,14 +1,18 @@
 @import "tailwindcss";
 
 :root {
-  --cb-bg: #090b10;
-  --cb-surface: #111521;
-  --cb-surface-elevated: #181e2e;
-  --cb-border: #252e44;
+  --cb-bg: #06070b;
+  --cb-surface: #0d1018;
+  --cb-surface-elevated: #141926;
+  --cb-surface-hover: #1a2133;
+  --cb-border: rgba(255, 255, 255, 0.08);
+  --cb-border-strong: rgba(255, 255, 255, 0.16);
   --cb-text: #f8fafc;
   --cb-text-muted: #94a3b8;
-  --cb-accent: #f59e0b;
-  --cb-accent-strong: #d97706;
+  --cb-accent: #f5b841;
+  --cb-accent-strong: #d98a18;
+  --cb-teal: #2dd4bf;
+  --cb-rose: #fb7185;
 }
 
 * {
@@ -18,6 +22,11 @@
 html,
 body {
   background-color: var(--cb-bg);
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(245, 184, 65, 0.11), transparent 65%),
+    radial-gradient(ellipse 60% 40% at 90% 15%, rgba(56, 189, 248, 0.06), transparent 60%),
+    radial-gradient(ellipse 55% 35% at 10% 30%, rgba(244, 63, 94, 0.05), transparent 60%);
+  background-attachment: fixed;
   color: var(--cb-text);
   font-family:
     "Inter",
@@ -27,6 +36,54 @@ body {
     Roboto,
     sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Refined cinema scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #080a10;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 184, 65, 0.45);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes cb-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.cb-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(20, 25, 38, 0.9) 25%,
+    rgba(36, 45, 68, 0.85) 50%,
+    rgba(20, 25, 38, 0.9) 75%
+  );
+  background-size: 200% 100%;
+  animation: cb-shimmer 1.6s ease-in-out infinite;
 }
 
 a:focus-visible,
@@ -44,7 +101,7 @@ textarea:focus-visible {
   top: 0;
   z-index: 100;
   background: var(--cb-accent);
-  color: #090b10;
+  color: #06070b;
   padding: 0.75rem 1rem;
   font-weight: 600;
 }

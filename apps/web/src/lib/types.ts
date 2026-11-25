@@ -26,12 +26,36 @@ export interface DegradedSourceDto {
   staleFallbackUsed: boolean;
 }
 
+export type CatalogSortOption =
+  | "popularity"
+  | "newest"
+  | "oldest"
+  | "title_asc"
+  | "title_desc"
+  | "runtime_asc"
+  | "runtime_desc";
+
 export interface CatalogSearchResultDto {
   items: TitleSummaryDto[];
+  totalCount?: number;
+  page?: number;
+  pageSize?: number;
+  totalPages?: number;
+  hasPrevPage?: boolean;
+  hasNextPage?: boolean;
   nextCursor: string | null;
   sources: string[];
   attributions: string[];
   degradedSources: DegradedSourceDto[];
+}
+
+export interface CatalogFacetsDto {
+  totalTitles: number;
+  moviesCount: number;
+  seriesCount: number;
+  genres: Array<{ slug: string; name: string; count: number }>;
+  languages: Array<{ code: string; count: number }>;
+  yearRange: { min: number | null; max: number | null };
 }
 
 export interface TitleDetailDto extends TitleSummaryDto {

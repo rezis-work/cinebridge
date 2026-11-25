@@ -2,21 +2,36 @@ import { z } from "zod";
 
 export const TitleTypeSchema = z.enum(["MOVIE", "SERIES"]);
 
+export const CatalogSortSchema = z.enum([
+  "popularity",
+  "newest",
+  "oldest",
+  "title_asc",
+  "title_desc",
+  "runtime_asc",
+  "runtime_desc",
+]);
+
 export const SearchCatalogQuerySchema = z.object({
   q: z.string().trim().max(200).optional(),
   type: TitleTypeSchema.optional(),
   genre: z.string().trim().max(64).optional(),
+  genres: z.string().trim().max(300).optional(),
   yearFrom: z.coerce.number().int().min(1888).max(2100).optional(),
   yearTo: z.coerce.number().int().min(1888).max(2100).optional(),
+  runtimeMin: z.coerce.number().int().min(1).max(2000).optional(),
   runtimeMax: z.coerce.number().int().min(1).max(2000).optional(),
   country: z.string().trim().length(2).optional(),
   language: z.string().trim().min(2).max(12).optional(),
+  status: z.string().trim().max(40).optional(),
+  sort: CatalogSortSchema.default("popularity"),
   includeExternal: z
     .union([z.boolean(), z.string()])
     .transform((v) => (typeof v === "boolean" ? v : v === "true" || v === "1"))
     .optional(),
+  page: z.coerce.number().int().min(1).max(1000).optional(),
   cursor: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(50).default(20),
+  limit: z.coerce.number().int().min(1).max(60).default(24),
 });
 
 export const TrendingCatalogQuerySchema = z.object({
@@ -92,12 +107,42 @@ export const DegradedSourceDtoSchema = z.object({
 
 export const CatalogSearchResponseSchema = z.object({
   items: z.array(TitleSummaryDtoSchema),
+  totalCount: z.number().int().min(0),
+  page: z.number().int().min(1),
+  pageSize: z.number().int().min(1),
+  totalPages: z.number().int().min(1),
+  hasPrevPage: z.boolean(),
+  hasNextPage: z.boolean(),
   nextCursor: z.string().nullable(),
   sources: z.array(z.string()),
   attributions: z.array(z.string()),
   degradedSources: z.array(DegradedSourceDtoSchema),
 });
 
+export const CatalogFacetsResponseSchema = z.object({
+  totalTitles: z.number().int().min(0),
+  moviesCount: z.number().int().min(0),
+  seriesCount: z.number().int().min(0),
+  genres: z.array(
+    z.object({
+      slug: z.string(),
+      name: z.string(),
+      count: z.number().int().min(0),
+    }),
+  ),
+  languages: z.array(
+    z.object({
+      code: z.string(),
+      count: z.number().int().min(0),
+    }),
+  ),
+  yearRange: z.object({
+    min: z.number().int().nullable(),
+    max: z.number().int().nullable(),
+  }),
+});
+
+export type CatalogSort = z.infer<typeof CatalogSortSchema>;
 export type SearchCatalogQuery = z.infer<typeof SearchCatalogQuerySchema>;
 export type TrendingCatalogQuery = z.infer<typeof TrendingCatalogQuerySchema>;
 export type UpcomingEpisodesQuery = z.infer<typeof UpcomingEpisodesQuerySchema>;
@@ -105,3 +150,4 @@ export type AdminTriggerSyncRequest = z.infer<typeof AdminTriggerSyncRequestSche
 export type AdminResolveMergeReviewRequest = z.infer<typeof AdminResolveMergeReviewRequestSchema>;
 export type TitleSummaryDto = z.infer<typeof TitleSummaryDtoSchema>;
 export type CatalogSearchResponse = z.infer<typeof CatalogSearchResponseSchema>;
+export type CatalogFacetsResponse = z.infer<typeof CatalogFacetsResponseSchema>;

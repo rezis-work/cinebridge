@@ -15,22 +15,51 @@ import type {
 } from "@cinebridge/domain";
 import type { NormalizedTitleInput } from "./providers.js";
 
+export type CatalogSortOption =
+  | "popularity"
+  | "newest"
+  | "oldest"
+  | "title_asc"
+  | "title_desc"
+  | "runtime_asc"
+  | "runtime_desc";
+
 export interface CatalogSearchParams {
   q?: string;
   type?: TitleType;
   genre?: string;
+  genres?: string[];
   yearFrom?: number;
   yearTo?: number;
+  runtimeMin?: number;
   runtimeMax?: number;
   country?: string;
   language?: string;
+  status?: string;
+  sort?: CatalogSortOption;
+  page?: number;
   cursor?: string;
   limit: number;
 }
 
 export interface CatalogSearchPage {
   items: TitleSummary[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasPrevPage: boolean;
+  hasNextPage: boolean;
   nextCursor: string | null;
+}
+
+export interface CatalogFacets {
+  totalTitles: number;
+  moviesCount: number;
+  seriesCount: number;
+  genres: Array<{ slug: string; name: string; count: number }>;
+  languages: Array<{ code: string; count: number }>;
+  yearRange: { min: number | null; max: number | null };
 }
 
 export interface UpcomingEpisodeItem {
@@ -80,6 +109,7 @@ export interface CatalogRepository {
     resolvedAt: Date;
   }): Promise<CatalogMergeReview | null>;
   searchTitles(params: CatalogSearchParams): Promise<CatalogSearchPage>;
+  getCatalogFacets?(): Promise<CatalogFacets>;
   getTrendingTitles(params: { type?: TitleType; limit: number }): Promise<TitleSummary[]>;
   getTitleDetailById(titleId: string): Promise<TitleDetail | null>;
   getSeriesSeasons(titleId: string): Promise<{ seriesId: string; seasons: Season[] } | null>;

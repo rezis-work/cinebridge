@@ -443,6 +443,9 @@ export class InMemoryCatalogRepository implements CatalogRepository {
     if (params.yearTo !== undefined) {
       list = list.filter((r) => (r.title.releaseYear ?? 9999) <= params.yearTo!);
     }
+    if (params.runtimeMin !== undefined) {
+      list = list.filter((r) => (r.title.runtimeMinutes ?? 0) >= params.runtimeMin!);
+    }
     if (params.runtimeMax !== undefined) {
       list = list.filter((r) => (r.title.runtimeMinutes ?? 9999) <= params.runtimeMax!);
     }
@@ -454,19 +457,98 @@ export class InMemoryCatalogRepository implements CatalogRepository {
       const lang = params.language.toLowerCase();
       list = list.filter((r) => r.title.originalLanguage?.toLowerCase() === lang);
     }
-    if (params.genre) {
-      const gSlug = normalizeCatalogTitle(params.genre).replace(/\s+/g, "-");
+    if (params.status) {
+      const st = params.status.toLowerCase();
+      list = list.filter(
+        (r) =>
+          r.title.status?.toLowerCase() === st || r.title.seriesStatus?.toLowerCase() === st,
+      );
+    }
+    const genreFilters = [
+      ...(params.genre ? [params.genre] : []),
+      ...(params.genres ?? []),
+    ]
+      .map((g) => normalizeCatalogTitle(g).replace(/\s+/g, "-"))
+      .filter(Boolean);
+    for (const gSlug of genreFilters) {
       list = list.filter((r) => r.genres.some((g) => g.slug === gSlug));
     }
 
-    list.sort((a, b) => b.title.popularityScore - a.title.popularityScore);
-    const offset = params.cursor ? Number.parseInt(params.cursor, 10) || 0 : 0;
+    const sort = params.sort ?? "popularity";
+    list.sort((a, b) => {
+      switch (sort) {
+        case "newest":
+          return (b.title.releaseYear ?? -1) - (a.title.releaseYear ?? -1);
+        case "oldest":
+          return (a.title.releaseYear ?? 9999) - (b.title.releaseYear ?? 9999);
+        case "title_asc":
+          return a.title.canonicalTitle.localeCompare(b.title.canonicalTitle);
+        case "title_desc":
+          return b.title.canonicalTitle.localeCompare(a.title.canonicalTitle);
+        case "runtime_asc":
+          return (a.title.runtimeMinutes ?? 9999) - (b.title.runtimeMinutes ?? 9999);
+        case "runtime_desc":
+          return (b.title.runtimeMinutes ?? -1) - (a.title.runtimeMinutes ?? -1);
+        default:
+          return b.title.popularityScore - a.title.popularityScore;
+      }
+    });
+
+    const totalCount = list.length;
+    const offset =
+      params.page !== undefined
+        ? Math.max(0, (params.page - 1) * params.limit)
+        : params.cursor
+          ? Number.parseInt(params.cursor, 10) || 0
+          : 0;
+    const currentPage = params.page ?? Math.floor(offset / params.limit) + 1;
     const sliced = list.slice(offset, offset + params.limit + 1);
     const hasMore = sliced.length > params.limit;
+    const totalPages = Math.max(1, Math.ceil(totalCount / params.limit));
 
     return {
       items: sliced.slice(0, params.limit).map((r) => this.toSummary(r)),
+      totalCount,
+      page: currentPage,
+      pageSize: params.limit,
+      totalPages,
+      hasPrevPage: currentPage > 1,
+      hasNextPage: hasMore,
       nextCursor: hasMore ? String(offset + params.limit) : null,
+    };
+  }
+
+  async getCatalogFacets() {
+    const active = [...this.titles.values()].filter((r) => !r.title.isTombstoned);
+    const genreCounts = new Map<string, { slug: string; name: string; count: number }>();
+    const langCounts = new Map<string, number>();
+    let minYear: number | null = null;
+    let maxYear: number | null = null;
+
+    for (const r of active) {
+      for (const g of r.genres) {
+        const prev = genreCounts.get(g.slug);
+        genreCounts.set(g.slug, { slug: g.slug, name: g.name, count: (prev?.count ?? 0) + 1 });
+      }
+      if (r.title.originalLanguage) {
+        const code = r.title.originalLanguage.toLowerCase();
+        langCounts.set(code, (langCounts.get(code) ?? 0) + 1);
+      }
+      if (r.title.releaseYear !== null) {
+        minYear = minYear === null ? r.title.releaseYear : Math.min(minYear, r.title.releaseYear);
+        maxYear = maxYear === null ? r.title.releaseYear : Math.max(maxYear, r.title.releaseYear);
+      }
+    }
+
+    return {
+      totalTitles: active.length,
+      moviesCount: active.filter((r) => r.title.type === "MOVIE").length,
+      seriesCount: active.filter((r) => r.title.type === "SERIES").length,
+      genres: [...genreCounts.values()].sort((a, b) => b.count - a.count),
+      languages: [...langCounts.entries()]
+        .map(([code, count]) => ({ code, count }))
+        .sort((a, b) => b.count - a.count),
+      yearRange: { min: minYear, max: maxYear },
     };
   }
 

@@ -13,13 +13,13 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-[#090b10] text-slate-100 antialiased">
+      <body className="min-h-screen bg-[#06070b] text-slate-100 antialiased selection:bg-amber-400/30 selection:text-amber-100">
         <AuthProvider>
           <Navbar />
-          <main id="main-content" className="mx-auto min-h-[calc(100vh-8rem)] max-w-7xl px-4 py-6 sm:px-6">
+          <main id="main-content" className="mx-auto min-h-[calc(100vh-8rem)] max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
             {children}
           </main>
-          <footer className="border-t border-slate-800/80 py-6 text-center text-xs text-slate-400">
+          <footer className="border-t border-white/[0.07] bg-[#06070b]/80 py-8 text-center text-xs text-slate-400 backdrop-blur-md">
             <div className="mx-auto max-w-7xl px-4">
               CineBridge — Global Film Companion &amp; Personal Cinema Diary. Legal discovery only;
               all third-party metadata attributed to source providers.

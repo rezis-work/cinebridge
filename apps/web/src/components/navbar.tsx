@@ -42,22 +42,22 @@ export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#090b10]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#06070b]/85 backdrop-blur-xl">
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
 
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
         <div className="flex items-center gap-4">
           <Link
             href="/"
-            className="flex shrink-0 items-center gap-2 text-lg font-bold tracking-tight text-white"
+            className="flex shrink-0 items-center gap-2.5 text-lg font-bold tracking-tight text-white"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500 text-slate-950">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 text-slate-950 shadow-lg shadow-amber-500/25">
               <Clapperboard className="h-4 w-4" aria-hidden="true" />
             </span>
             <span>
-              Cine<span className="text-amber-400">Bridge</span>
+              Cine<span className="bg-gradient-to-r from-amber-300 to-orange-400 bg-clip-text text-transparent">Bridge</span>
             </span>
           </Link>
 

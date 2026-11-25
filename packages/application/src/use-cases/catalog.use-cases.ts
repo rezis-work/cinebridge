@@ -16,6 +16,7 @@ import {
 import { TYPES } from "../tokens.js";
 import type {
   CacheService,
+  CatalogFacets,
   CatalogRepository,
   CatalogSearchParams,
   ProviderOpsRepository,
@@ -209,6 +210,12 @@ export class RunProviderSyncUseCase {
 
 export interface SearchCatalogResult {
   items: TitleSummary[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasPrevPage: boolean;
+  hasNextPage: boolean;
   nextCursor: string | null;
   sources: string[];
   attributions: string[];
@@ -222,6 +229,20 @@ export class SearchCatalogUseCase {
     @inject(TYPES.CatalogProviderRegistry) private readonly registry: CatalogProviderRegistry,
     @inject(TYPES.SyncCatalogItemUseCase) private readonly syncItem: SyncCatalogItemUseCase,
   ) {}
+
+  async getFacets(): Promise<CatalogFacets> {
+    if (this.catalogRepo.getCatalogFacets) {
+      return this.catalogRepo.getCatalogFacets();
+    }
+    return {
+      totalTitles: 0,
+      moviesCount: 0,
+      seriesCount: 0,
+      genres: [],
+      languages: [],
+      yearRange: { min: null, max: null },
+    };
+  }
 
   async execute(
     params: CatalogSearchParams & { includeExternal?: boolean },
@@ -252,6 +273,12 @@ export class SearchCatalogUseCase {
 
     return {
       items: page.items,
+      totalCount: page.totalCount,
+      page: page.page,
+      pageSize: page.pageSize,
+      totalPages: page.totalPages,
+      hasPrevPage: page.hasPrevPage,
+      hasNextPage: page.hasNextPage,
       nextCursor: page.nextCursor,
       sources: [...sources],
       attributions: [...attributions],

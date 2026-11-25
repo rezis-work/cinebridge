@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { inject, injectable } from "inversify";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type {
+  CatalogFacets,
   CatalogRepository,
   CatalogSearchPage,
   CatalogSearchParams,
@@ -609,8 +610,41 @@ export class PrismaCatalogRepository implements CatalogRepository {
       `);
       matchedIdsByRelevance = rawMatches.map((r) => r.id);
       if (matchedIdsByRelevance.length === 0) {
-        return { items: [], nextCursor: null };
+        const pageNum = params.page ?? 1;
+        return {
+          items: [],
+          totalCount: 0,
+          page: pageNum,
+          pageSize: params.limit,
+          totalPages: 1,
+          hasPrevPage: pageNum > 1,
+          hasNextPage: false,
+          nextCursor: null,
+        };
       }
+    }
+
+    const genreFilters = [
+      ...(params.genre ? [params.genre] : []),
+      ...(params.genres ?? []),
+    ]
+      .map((g) => g.trim())
+      .filter(Boolean);
+
+    const andConditions: Prisma.TitleWhereInput[] = [];
+    for (const genreName of genreFilters) {
+      andConditions.push({
+        genres: {
+          some: {
+            genre: {
+              OR: [
+                { slug: toGenreSlug(genreName) },
+                { name: { equals: genreName, mode: "insensitive" } },
+              ],
+            },
+          },
+        },
+      });
     }
 
     const where: Prisma.TitleWhereInput = {
@@ -625,41 +659,78 @@ export class PrismaCatalogRepository implements CatalogRepository {
             },
           }
         : {}),
-      ...(params.runtimeMax !== undefined ? { runtimeMinutes: { lte: params.runtimeMax } } : {}),
-      ...(params.country ? { originCountries: { has: params.country.toUpperCase() } } : {}),
-      ...(params.language ? { originalLanguage: params.language.toLowerCase() } : {}),
-      ...(params.genre
+      ...(params.runtimeMin !== undefined || params.runtimeMax !== undefined
         ? {
-            genres: {
-              some: {
-                genre: {
-                  OR: [
-                    { slug: toGenreSlug(params.genre) },
-                    { name: { equals: params.genre, mode: "insensitive" } },
-                  ],
-                },
-              },
+            runtimeMinutes: {
+              ...(params.runtimeMin !== undefined ? { gte: params.runtimeMin } : {}),
+              ...(params.runtimeMax !== undefined ? { lte: params.runtimeMax } : {}),
             },
           }
         : {}),
+      ...(params.country ? { originCountries: { has: params.country.toUpperCase() } } : {}),
+      ...(params.language ? { originalLanguage: params.language.toLowerCase() } : {}),
+      ...(params.status
+        ? {
+            OR: [
+              { status: { equals: params.status, mode: "insensitive" } },
+              { seriesStatus: { equals: params.status, mode: "insensitive" } },
+            ],
+          }
+        : {}),
+      ...(andConditions.length > 0 ? { AND: andConditions } : {}),
     };
 
-    const offset = params.cursor ? Math.max(0, Number.parseInt(params.cursor, 10) || 0) : 0;
+    const offset =
+      params.page !== undefined
+        ? Math.max(0, (params.page - 1) * params.limit)
+        : params.cursor
+          ? Math.max(0, Number.parseInt(params.cursor, 10) || 0)
+          : 0;
+    const currentPage = params.page ?? Math.floor(offset / params.limit) + 1;
 
-    const rows = await this.prisma.title.findMany({
-      where,
-      include: {
-        genres: { include: { genre: true } },
-        mediaAssets: true,
-      },
-      orderBy: [{ popularityScore: "desc" }, { id: "asc" }],
-      skip: offset,
-      take: params.limit + 1,
-    });
+    const sort = params.sort ?? "popularity";
+    let orderBy: Prisma.TitleOrderByWithRelationInput[];
+    switch (sort) {
+      case "newest":
+        orderBy = [{ releaseYear: { sort: "desc", nulls: "last" } }, { popularityScore: "desc" }, { id: "asc" }];
+        break;
+      case "oldest":
+        orderBy = [{ releaseYear: { sort: "asc", nulls: "last" } }, { popularityScore: "desc" }, { id: "asc" }];
+        break;
+      case "title_asc":
+        orderBy = [{ canonicalTitle: "asc" }, { id: "asc" }];
+        break;
+      case "title_desc":
+        orderBy = [{ canonicalTitle: "desc" }, { id: "asc" }];
+        break;
+      case "runtime_asc":
+        orderBy = [{ runtimeMinutes: { sort: "asc", nulls: "last" } }, { popularityScore: "desc" }, { id: "asc" }];
+        break;
+      case "runtime_desc":
+        orderBy = [{ runtimeMinutes: { sort: "desc", nulls: "last" } }, { popularityScore: "desc" }, { id: "asc" }];
+        break;
+      default:
+        orderBy = [{ popularityScore: "desc" }, { id: "asc" }];
+        break;
+    }
 
-    // Preserve trigram relevance order when text query is present
+    const [totalCount, rows] = await Promise.all([
+      this.prisma.title.count({ where }),
+      this.prisma.title.findMany({
+        where,
+        include: {
+          genres: { include: { genre: true } },
+          mediaAssets: true,
+        },
+        orderBy,
+        skip: offset,
+        take: params.limit + 1,
+      }),
+    ]);
+
+    // Preserve trigram relevance order when text query is present and using default popularity sort
     let ordered = rows;
-    if (matchedIdsByRelevance && offset === 0) {
+    if (matchedIdsByRelevance && offset === 0 && sort === "popularity") {
       const rank = new Map(matchedIdsByRelevance.map((id, idx) => [id, idx]));
       ordered = [...rows].sort((a, b) => (rank.get(a.id) ?? 9999) - (rank.get(b.id) ?? 9999));
     }
@@ -667,10 +738,65 @@ export class PrismaCatalogRepository implements CatalogRepository {
     const hasMore = ordered.length > params.limit;
     const pageRows = ordered.slice(0, params.limit);
     const attrMap = await this.loadAttributionsMap(pageRows.map((r) => r.id));
+    const totalPages = Math.max(1, Math.ceil(totalCount / params.limit));
 
     return {
       items: pageRows.map((row) => mapTitleSummary(row, attrMap.get(row.id) ?? [])),
+      totalCount,
+      page: currentPage,
+      pageSize: params.limit,
+      totalPages,
+      hasPrevPage: currentPage > 1,
+      hasNextPage: hasMore,
       nextCursor: hasMore ? String(offset + params.limit) : null,
+    };
+  }
+
+  async getCatalogFacets(): Promise<CatalogFacets> {
+    const [totalTitles, moviesCount, seriesCount, genreRows, langRows, yearAgg] = await Promise.all([
+      this.prisma.title.count({ where: { isTombstoned: false } }),
+      this.prisma.title.count({ where: { isTombstoned: false, type: "MOVIE" } }),
+      this.prisma.title.count({ where: { isTombstoned: false, type: "SERIES" } }),
+      this.prisma.genre.findMany({
+        select: {
+          slug: true,
+          name: true,
+          _count: { select: { titles: true } },
+        },
+      }),
+      this.prisma.title.groupBy({
+        by: ["originalLanguage"],
+        where: { isTombstoned: false, originalLanguage: { not: null } },
+        _count: { _all: true },
+        orderBy: { _count: { originalLanguage: "desc" } },
+        take: 16,
+      }),
+      this.prisma.title.aggregate({
+        where: { isTombstoned: false, releaseYear: { not: null } },
+        _min: { releaseYear: true },
+        _max: { releaseYear: true },
+      }),
+    ]);
+
+    const genres = genreRows
+      .filter((g) => g._count.titles > 0)
+      .map((g) => ({ slug: g.slug, name: g.name, count: g._count.titles }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+    const languages = langRows
+      .filter((l): l is typeof l & { originalLanguage: string } => Boolean(l.originalLanguage))
+      .map((l) => ({ code: l.originalLanguage, count: l._count._all }));
+
+    return {
+      totalTitles,
+      moviesCount,
+      seriesCount,
+      genres,
+      languages,
+      yearRange: {
+        min: yearAgg._min.releaseYear ?? null,
+        max: yearAgg._max.releaseYear ?? null,
+      },
     };
   }
 

@@ -65,12 +65,36 @@ export interface CatalogRouterDeps {
 export function createCatalogRouter(deps: CatalogRouterDeps): Router {
   const router = Router();
 
+  router.get("/v1/catalog/facets", async (_req, res, next) => {
+    try {
+      const facets = await deps.searchCatalogUseCase.getFacets();
+      res.status(200).json(facets);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get("/v1/catalog/titles", async (req, res, next) => {
     try {
       const query = SearchCatalogQuerySchema.parse(req.query);
-      const result = await deps.searchCatalogUseCase.execute(query);
+      const parsedGenres = query.genres
+        ? query.genres
+            .split(",")
+            .map((g) => g.trim())
+            .filter(Boolean)
+        : undefined;
+      const result = await deps.searchCatalogUseCase.execute({
+        ...query,
+        genres: parsedGenres,
+      });
       res.status(200).json({
         items: result.items.map(mapSummaryDto),
+        totalCount: result.totalCount,
+        page: result.page,
+        pageSize: result.pageSize,
+        totalPages: result.totalPages,
+        hasPrevPage: result.hasPrevPage,
+        hasNextPage: result.hasNextPage,
         nextCursor: result.nextCursor,
         sources: result.sources,
         attributions: result.attributions,
