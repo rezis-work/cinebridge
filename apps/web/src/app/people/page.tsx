@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Clapperboard, Film, Search, Sparkles, User, X } from "lucide-react";
 import { PaginationBar } from "@/components/discover/pagination-bar";
-import { apiRequest } from "@/lib/api-client";
+import { apiRequest, optimizePosterUrl } from "@/lib/api-client";
 
 interface PersonSummaryDto {
   id: string;
@@ -174,19 +174,22 @@ export default function PeopleDirectoryPage() {
       ) : (
         <>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-            {data.items.map((p) => (
+            {data.items.map((p) => {
+              const portraitSrc = optimizePosterUrl(p.profileImageUrl, "w342");
+              return (
               <Link
                 key={p.id}
                 href={`/people/${p.id}`}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0e121c] transition hover:-translate-y-1 hover:border-amber-400/50 hover:shadow-xl hover:shadow-amber-500/10"
+                className="cb-card group flex flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0e121c] transition-colors hover:border-amber-400/50 sm:transition-transform sm:hover:-translate-y-1"
               >
                 <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-900">
-                  {p.profileImageUrl ? (
+                  {portraitSrc ? (
                     <img
-                      src={p.profileImageUrl}
+                      src={portraitSrc}
                       alt={p.canonicalName}
                       loading="lazy"
-                      className="h-full w-full object-cover object-top transition duration-500 group-hover:scale-105"
+                      decoding="async"
+                      className="h-full w-full object-cover object-top sm:transition-transform sm:duration-300 sm:group-hover:scale-105"
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950 text-xl font-black text-slate-500">
@@ -195,7 +198,7 @@ export default function PeopleDirectoryPage() {
                   )}
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0e121c] to-transparent" />
                   {p.knownForDepartment && (
-                    <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-amber-200 backdrop-blur-sm">
+                    <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-[#06070b]/85 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                       <Clapperboard className="h-2.5 w-2.5" />
                       {p.knownForDepartment}
                     </span>
@@ -218,7 +221,8 @@ export default function PeopleDirectoryPage() {
                   )}
                 </div>
               </Link>
-            ))}
+              );
+            })}
           </div>
 
           <PaginationBar

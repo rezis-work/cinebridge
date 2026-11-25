@@ -19,14 +19,20 @@
   box-sizing: border-box;
 }
 
-html,
+html {
+  background-color: var(--cb-bg);
+  color: var(--cb-text);
+  overflow-x: clip;
+}
+
 body {
   background-color: var(--cb-bg);
+  /* Scrollable (non-fixed) ambient cinema glow so mobile browsers never repaint per frame */
   background-image:
-    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(245, 184, 65, 0.11), transparent 65%),
-    radial-gradient(ellipse 60% 40% at 90% 15%, rgba(56, 189, 248, 0.06), transparent 60%),
-    radial-gradient(ellipse 55% 35% at 10% 30%, rgba(244, 63, 94, 0.05), transparent 60%);
-  background-attachment: fixed;
+    radial-gradient(ellipse 80% 520px at 50% 0%, rgba(245, 184, 65, 0.11), transparent 70%),
+    radial-gradient(ellipse 60% 420px at 90% 8%, rgba(56, 189, 248, 0.06), transparent 65%),
+    radial-gradient(ellipse 55% 380px at 10% 18%, rgba(244, 63, 94, 0.05), transparent 65%);
+  background-repeat: no-repeat;
   color: var(--cb-text);
   font-family:
     "Inter",
@@ -36,6 +42,13 @@ body {
     Roboto,
     sans-serif;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+/* Skip off-screen card layout/paint during fast mobile scrolling */
+.cb-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
 }
 
 /* Refined cinema scrollbars */

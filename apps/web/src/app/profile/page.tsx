@@ -483,10 +483,10 @@ function ProfilePageContent() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium shadow-2xl backdrop-blur-xl ${
+          className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium shadow-2xl ${
             toast.kind === "ok"
-              ? "border-emerald-400/40 bg-[#0d1c19]/95 text-emerald-100"
-              : "border-rose-400/40 bg-[#230e15]/95 text-rose-100"
+              ? "border-emerald-400/40 bg-[#0d1c19] text-emerald-100"
+              : "border-rose-400/40 bg-[#230e15] text-rose-100"
           }`}
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -498,8 +498,7 @@ function ProfilePageContent() {
       <section className="relative overflow-hidden rounded-3xl border border-white/[0.1] bg-[#0d1018] shadow-2xl shadow-black/50">
         {/* Decorative Atmospheric Header Art */}
         <div className="relative h-32 w-full overflow-hidden bg-gradient-to-r from-[#1a1524] via-[#13192c] to-[#1a130b] sm:h-40">
-          <div className="absolute -left-20 -top-24 h-72 w-72 rounded-full bg-amber-500/20 blur-3xl" />
-          <div className="absolute right-10 top-0 h-60 w-60 rounded-full bg-sky-500/15 blur-3xl" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_15%_15%,rgba(245,184,65,0.22),transparent_48%),radial-gradient(circle_at_85%_20%,rgba(56,189,248,0.16),transparent_45%)]" />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0d1018] via-transparent to-transparent" />
         </div>
 
@@ -761,7 +760,7 @@ function ProfilePageContent() {
                             )}
                           </div>
                         )}
-                        <span className="absolute left-2 top-2 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-amber-200 backdrop-blur-sm">
+                        <span className="absolute left-2 top-2 rounded-full bg-[#06070b]/85 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                           {entry.status === "WATCH_LATER" ? "Watchlist" : entry.status}
                         </span>
                         {entry.isFavorite && (

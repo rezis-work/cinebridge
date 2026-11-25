@@ -59,7 +59,7 @@ export function PaginationBar({
   return (
     <nav
       aria-label="Catalog pagination"
-      className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#0d1018]/90 px-4 py-4 backdrop-blur-md sm:flex-row sm:px-5"
+      className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#0d1018] px-4 py-4 sm:flex-row sm:px-5"
     >
       {/* Range & Page Size */}
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">

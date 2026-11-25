@@ -12,6 +12,7 @@ import {
   Globe,
   Tv,
 } from "lucide-react";
+import { optimizePosterUrl } from "@/lib/api-client";
 import type { TitleSummaryDto } from "@/lib/types";
 
 interface TitleCardProps {
@@ -33,17 +34,20 @@ export function PosterTitleCard({
 }: TitleCardProps) {
   const isSeries = title.type === "SERIES";
 
+  const posterSrc = optimizePosterUrl(title.posterUrl, "w342");
+
   return (
-    <article className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0e121c] shadow-lg shadow-black/30 transition-all duration-300 hover:-translate-y-1 hover:border-amber-400/45 hover:shadow-2xl hover:shadow-amber-500/10">
+    <article className="cb-card group relative flex flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0e121c] shadow-md shadow-black/25 transition-colors duration-200 hover:border-amber-400/45 sm:transition-transform sm:hover:-translate-y-1">
       {/* Classic 2:3 Cinema Poster */}
       <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#121726]">
         <Link href={`/titles/${title.id}`} className="block h-full w-full">
-          {title.posterUrl ? (
+          {posterSrc ? (
             <img
-              src={title.posterUrl}
+              src={posterSrc}
               alt={`${title.canonicalTitle} poster`}
               loading="lazy"
-              className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+              decoding="async"
+              className="h-full w-full object-cover sm:transition-transform sm:duration-300 sm:group-hover:scale-105"
             />
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-900 to-[#090c14] text-slate-600">
@@ -64,16 +68,16 @@ export function PosterTitleCard({
         {/* Top-left media type + year pills */}
         <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-wrap items-center gap-1.5">
           <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold backdrop-blur-md ${
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
               isSeries
-                ? "border-teal-400/40 bg-teal-950/75 text-teal-200"
-                : "border-amber-400/40 bg-amber-950/75 text-amber-200"
+                ? "border-teal-400/40 bg-[#071c1b]/90 text-teal-200"
+                : "border-amber-400/40 bg-[#1f1506]/90 text-amber-200"
             }`}
           >
             {isSeries ? "Series" : "Film"}
           </span>
           {title.releaseYear && (
-            <span className="rounded-full border border-white/15 bg-black/65 px-2 py-0.5 text-[11px] font-medium text-slate-200 backdrop-blur-md">
+            <span className="rounded-full border border-white/15 bg-[#06070b]/85 px-2 py-0.5 text-[11px] font-medium text-slate-200">
               {title.releaseYear}
             </span>
           )}
@@ -95,10 +99,10 @@ export function PosterTitleCard({
                 : `Add ${title.canonicalTitle} to watchlist`
             }
             title={inWatchlist ? "In Watchlist" : "Add to Watchlist"}
-            className={`absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition ${
+            className={`absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
               inWatchlist
-                ? "border-emerald-400/60 bg-emerald-500/25 text-emerald-200 hover:bg-emerald-500/40"
-                : "border-white/15 bg-black/60 text-slate-200 opacity-90 hover:border-amber-400/70 hover:bg-amber-400/20 hover:text-amber-200 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                ? "border-emerald-400/60 bg-[#0b261e]/95 text-emerald-200 hover:bg-emerald-500/40"
+                : "border-white/15 bg-[#06070b]/85 text-slate-200 opacity-90 hover:border-amber-400/70 hover:text-amber-200 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
             }`}
           >
             {inWatchlist ? (
@@ -113,19 +117,19 @@ export function PosterTitleCard({
         <div className="pointer-events-none absolute inset-x-2.5 bottom-2 flex items-center justify-between text-[11px] text-slate-200">
           <div className="flex items-center gap-1.5">
             {title.originalLanguage && (
-              <span className="rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-slate-300 backdrop-blur-sm">
+              <span className="rounded bg-[#06070b]/85 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-slate-300">
                 {title.originalLanguage}
               </span>
             )}
             {title.runtimeMinutes && (
-              <span className="inline-flex items-center gap-0.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-slate-300 backdrop-blur-sm">
+              <span className="inline-flex items-center gap-0.5 rounded bg-[#06070b]/85 px-1.5 py-0.5 text-[10px] text-slate-300">
                 <Clock className="h-2.5 w-2.5 text-amber-300" aria-hidden="true" />
                 {title.runtimeMinutes}m
               </span>
             )}
           </div>
           {title.popularityScore >= 50 && (
-            <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 backdrop-blur-sm">
+            <span className="inline-flex items-center gap-0.5 rounded bg-[#231807]/90 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
               <Flame className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
               {Math.round(title.popularityScore)}
             </span>
@@ -181,19 +185,22 @@ export function EditorialTitleRow({
 }: TitleCardProps) {
   const isSeries = title.type === "SERIES";
 
+  const posterSrc = optimizePosterUrl(title.posterUrl, "w342");
+
   return (
-    <article className="group flex flex-col gap-4 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0e121c]/95 p-4 transition-all hover:border-amber-400/40 hover:bg-[#121726] sm:flex-row">
+    <article className="cb-card group flex flex-col gap-4 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0e121c] p-4 transition-colors hover:border-amber-400/40 hover:bg-[#121726] sm:flex-row">
       {/* Poster Thumbnail */}
       <Link
         href={`/titles/${title.id}`}
         className="relative aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-slate-900 sm:w-32"
       >
-        {title.posterUrl ? (
+        {posterSrc ? (
           <img
-            src={title.posterUrl}
+            src={posterSrc}
             alt={`${title.canonicalTitle} poster`}
             loading="lazy"
-            className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+            decoding="async"
+            className="h-full w-full object-cover sm:transition-transform sm:duration-300 sm:group-hover:scale-105"
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center text-slate-600">

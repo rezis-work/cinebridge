@@ -277,7 +277,7 @@ export default function PersonProfilePage() {
           )}
           <div className="absolute inset-0 bg-gradient-to-r from-[#06070b] via-[#06070b]/92 to-[#06070b]/70" />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0b0e17] via-transparent to-[#06070b]/50" />
-          <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-amber-500/15 blur-3xl" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_12%_15%,rgba(245,184,65,0.16),transparent_48%)]" />
         </div>
 
         <div className="relative z-10 grid grid-cols-1 gap-7 p-6 sm:p-8 lg:grid-cols-[240px_1fr] lg:p-10">
@@ -479,7 +479,7 @@ export default function PersonProfilePage() {
                     </div>
                   )}
                   {credit.title.releaseYear && (
-                    <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-slate-200 backdrop-blur-sm">
+                    <span className="absolute left-2 top-2 rounded-full bg-[#06070b]/85 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
                       {credit.title.releaseYear}
                     </span>
                   )}

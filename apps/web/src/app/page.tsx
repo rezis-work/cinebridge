@@ -482,7 +482,7 @@ function DiscoverPageContent() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-[#121726]/95 px-4 py-2.5 text-sm font-medium text-amber-100 shadow-2xl shadow-black/70 backdrop-blur-xl"
+          className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-[#121726] px-4 py-2.5 text-sm font-medium text-amber-100 shadow-2xl shadow-black/70"
         >
           <Sparkles className="h-4 w-4 text-amber-400" />
           {toast}
@@ -507,7 +507,7 @@ function DiscoverPageContent() {
       {/* Command Search + Filter Studio */}
       <section
         aria-label="Catalog search and filters"
-        className="rounded-3xl border border-white/[0.09] bg-gradient-to-b from-[#111625]/95 to-[#0b0e17]/95 p-4 shadow-xl shadow-black/40 backdrop-blur-xl sm:p-6"
+        className="rounded-3xl border border-white/[0.09] bg-gradient-to-b from-[#111625] to-[#0b0e17] p-4 shadow-xl shadow-black/40 sm:p-6"
       >
         {/* Top Row: Search Input + Type Segmented Control */}
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">

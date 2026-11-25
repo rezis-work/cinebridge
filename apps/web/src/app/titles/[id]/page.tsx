@@ -433,10 +433,10 @@ export default function TitleDetailPage() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium shadow-2xl backdrop-blur-xl ${
+          className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium shadow-2xl ${
             toast.kind === "ok"
-              ? "border-emerald-400/40 bg-[#0d1c19]/95 text-emerald-100"
-              : "border-rose-400/40 bg-[#230e15]/95 text-rose-100"
+              ? "border-emerald-400/40 bg-[#0d1c19] text-emerald-100"
+              : "border-rose-400/40 bg-[#230e15] text-rose-100"
           }`}
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -471,7 +471,7 @@ export default function TitleDetailPage() {
           )}
           <div className="absolute inset-0 bg-gradient-to-r from-[#06070b] via-[#06070b]/90 to-[#06070b]/60" />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0b0e17] via-transparent to-[#06070b]/50" />
-          <div className="absolute -left-24 -top-24 h-80 w-80 rounded-full bg-amber-500/15 blur-3xl" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_12%_15%,rgba(245,184,65,0.16),transparent_48%)]" />
         </div>
 
         <div className="relative z-10 grid grid-cols-1 gap-7 p-6 sm:p-8 lg:grid-cols-[260px_1fr] lg:p-10">
@@ -498,7 +498,7 @@ export default function TitleDetailPage() {
 
             {/* Saved Status Pill directly under poster when user has logged this title */}
             {account && (watchStatus || rating !== null || hasMyReview) && (
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-amber-400/25 bg-amber-500/[0.08] px-3 py-2 text-[11px] backdrop-blur-md">
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-amber-400/25 bg-[#15120b] px-3 py-2 text-[11px]">
                 {watchStatus && (
                   <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
                     <Check className="h-3 w-3" />
@@ -523,7 +523,7 @@ export default function TitleDetailPage() {
             {/* Metadata Pills */}
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold backdrop-blur-md ${
+                className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold ${
                   detail.type === "SERIES"
                     ? "border-teal-400/40 bg-teal-500/15 text-teal-200"
                     : "border-amber-400/40 bg-amber-500/15 text-amber-200"
@@ -643,7 +643,7 @@ export default function TitleDetailPage() {
             )}
 
             {/* YOUR PERSONAL ACTION DOCK */}
-            <div className="space-y-4 rounded-2xl border border-white/[0.09] bg-[#07090f]/80 p-4 backdrop-blur-xl sm:p-5">
+            <div className="space-y-4 rounded-2xl border border-white/[0.09] bg-[#07090f]/90 p-4 sm:p-5">
               {account ? (
                 <>
                   {/* Row 1: Watch Status Pills (Pre-selected to your saved value!) */}

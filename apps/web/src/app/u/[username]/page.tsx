@@ -116,7 +116,7 @@ export default function PublicUserProfilePage() {
 
       <section className="overflow-hidden rounded-3xl border border-white/[0.1] bg-[#0d1018] shadow-2xl">
         <div className="relative h-32 bg-gradient-to-r from-[#1a1524] via-[#13192c] to-[#1a130b]">
-          <div className="absolute -left-20 -top-20 h-60 w-60 rounded-full bg-amber-500/20 blur-3xl" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_15%_15%,rgba(245,184,65,0.22),transparent_48%)]" />
         </div>
 
         <div className="px-6 pb-8 sm:px-8">

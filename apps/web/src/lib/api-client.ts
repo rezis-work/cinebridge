@@ -97,3 +97,17 @@ export function formatShortDate(iso: string | null | undefined): string {
     day: "numeric",
   }).format(d);
 }
+
+/**
+ * Downsizes TMDB poster/profile URLs for grid cards & thumbnails (cuts mobile decode/memory by ~75%).
+ */
+export function optimizePosterUrl(
+  url: string | null | undefined,
+  size: "w185" | "w342" | "w500" | "w780" = "w342",
+): string | null {
+  if (!url) return null;
+  if (url.includes("image.tmdb.org/t/p/w780/")) {
+    return url.replace("image.tmdb.org/t/p/w780/", `image.tmdb.org/t/p/${size}/`);
+  }
+  return url;
+}

@@ -19,7 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <main id="main-content" className="mx-auto min-h-[calc(100vh-8rem)] max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
             {children}
           </main>
-          <footer className="border-t border-white/[0.07] bg-[#06070b]/80 py-8 text-center text-xs text-slate-400 backdrop-blur-md">
+          <footer className="border-t border-white/[0.07] bg-[#06070b] py-8 text-center text-xs text-slate-400">
             <div className="mx-auto max-w-7xl px-4">
               CineBridge — Global Film Companion &amp; Personal Cinema Diary. Legal discovery only;
               all third-party metadata attributed to source providers.

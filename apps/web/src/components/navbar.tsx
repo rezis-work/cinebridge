@@ -140,7 +140,7 @@ export function Navbar() {
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#06070b]/80 backdrop-blur-2xl"
+      className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#06070b]/95 lg:bg-[#06070b]/85 lg:backdrop-blur-md"
     >
       <a href="#main-content" className="skip-link">
         Skip to main content
@@ -214,7 +214,7 @@ export function Navbar() {
             {openMenu === "explore" && (
               <div
                 role="menu"
-                className="absolute left-1/2 top-full mt-3 w-80 -translate-x-1/2 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0e121c]/95 p-2 shadow-2xl shadow-black/75 backdrop-blur-2xl"
+                className="absolute left-1/2 top-full mt-3 w-80 -translate-x-1/2 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0e121c] p-2 shadow-2xl shadow-black/75"
               >
                 <div className="space-y-1">
                   {EXPLORE_NAV.map(({ href, labelKey, description, icon: Icon, accent }) => {
@@ -290,7 +290,7 @@ export function Navbar() {
             </button>
 
             {openMenu === "locale" && (
-              <div className="absolute right-0 top-full mt-3 w-64 rounded-2xl border border-white/[0.1] bg-[#0e121c]/95 p-3.5 shadow-2xl shadow-black/75 backdrop-blur-2xl">
+              <div className="absolute right-0 top-full mt-3 w-64 rounded-2xl border border-white/[0.1] bg-[#0e121c] p-3.5 shadow-2xl shadow-black/75">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Language
                 </p>
@@ -378,7 +378,7 @@ export function Navbar() {
               {openMenu === "account" && (
                 <div
                   role="menu"
-                  className="absolute right-0 top-full mt-3 w-64 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0e121c]/95 shadow-2xl shadow-black/75 backdrop-blur-2xl"
+                  className="absolute right-0 top-full mt-3 w-64 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0e121c] shadow-2xl shadow-black/75"
                 >
                   <div className="border-b border-white/[0.07] bg-gradient-to-r from-amber-500/10 to-transparent px-4 py-3">
                     <div className="flex items-center gap-2.5">
@@ -479,7 +479,7 @@ export function Navbar() {
       {mobileOpen && (
         <nav
           aria-label="Mobile navigation"
-          className="border-t border-white/[0.08] bg-[#0a0d15]/95 px-4 py-4 backdrop-blur-2xl lg:hidden"
+          className="border-t border-white/[0.08] bg-[#0a0d15] px-4 py-4 lg:hidden"
         >
           <div className="mx-auto max-w-7xl space-y-4">
             {account && (
