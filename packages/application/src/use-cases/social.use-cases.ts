@@ -275,7 +275,7 @@ export class SocialUseCase {
 
   async getFeed(
     viewer: AuthenticatedPrincipal | null,
-    params: { scope: "following" | "discovery"; cursor?: string; limit: number },
+    params: { scope: "following" | "discovery"; titleId?: string; cursor?: string; limit: number },
   ): Promise<{ items: Post[]; nextCursor: string | null }> {
     let excludedAuthorIds: string[] = [];
     let authorIds: string[] | undefined;
@@ -298,6 +298,7 @@ export class SocialUseCase {
     return this.socialRepo.listFeedPosts({
       viewerUserId: viewer?.userId ?? null,
       authorIds,
+      titleId: params.titleId,
       excludedAuthorIds,
       cursor: params.cursor,
       limit: params.limit,

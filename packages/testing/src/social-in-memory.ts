@@ -287,6 +287,7 @@ export class InMemorySocialRepository implements SocialRepository {
   async listFeedPosts(params: {
     viewerUserId: string | null;
     authorIds?: string[];
+    titleId?: string;
     excludedAuthorIds: string[];
     cursor?: string;
     limit: number;
@@ -294,7 +295,13 @@ export class InMemorySocialRepository implements SocialRepository {
     const allowed = params.authorIds ? new Set(params.authorIds) : null;
     const excluded = new Set(params.excludedAuthorIds);
     const list = [...this.posts.values()]
-      .filter((p) => !p.isRemoved && !excluded.has(p.authorId) && (!allowed || allowed.has(p.authorId)))
+      .filter(
+        (p) =>
+          !p.isRemoved &&
+          !excluded.has(p.authorId) &&
+          (!allowed || allowed.has(p.authorId)) &&
+          (!params.titleId || p.titleId === params.titleId),
+      )
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
     const offset = params.cursor ? Number.parseInt(params.cursor, 10) || 0 : 0;

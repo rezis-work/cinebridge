@@ -78,6 +78,7 @@ export interface SocialRepository {
   listFeedPosts(params: {
     viewerUserId: string | null;
     authorIds?: string[];
+    titleId?: string;
     excludedAuthorIds: string[];
     cursor?: string;
     limit: number;

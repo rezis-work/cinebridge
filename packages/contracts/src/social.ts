@@ -56,6 +56,7 @@ export const CreatePostRequestSchema = z.object({
 
 export const FeedQuerySchema = z.object({
   scope: z.enum(["following", "discovery"]).default("discovery"),
+  titleId: z.string().uuid().optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

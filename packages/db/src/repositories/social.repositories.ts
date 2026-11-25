@@ -330,6 +330,7 @@ export class PrismaSocialRepository implements SocialRepository {
   async listFeedPosts(params: {
     viewerUserId: string | null;
     authorIds?: string[];
+    titleId?: string;
     excludedAuthorIds: string[];
     cursor?: string;
     limit: number;
@@ -338,6 +339,7 @@ export class PrismaSocialRepository implements SocialRepository {
     const rows = await this.prisma.post.findMany({
       where: {
         isRemoved: false,
+        ...(params.titleId ? { titleId: params.titleId } : {}),
         ...(params.authorIds ? { authorId: { in: params.authorIds } } : {}),
         ...(params.excludedAuthorIds.length > 0
           ? { authorId: { notIn: params.excludedAuthorIds } }

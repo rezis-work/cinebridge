@@ -56,6 +56,27 @@ export class PersonalLibraryUseCase {
     });
   }
 
+  async getTitlePersonalState(
+    principal: AuthenticatedPrincipal,
+    titleId: string,
+  ): Promise<{
+    titleId: string;
+    watchEntry: WatchEntry | null;
+    rating: { score: number } | null;
+  }> {
+    const [entries, ratingsMap] = await Promise.all([
+      this.libraryRepo.listAllWatchEntriesForUser(principal.userId),
+      this.libraryRepo.getRatingsMapForUser(principal.userId, [titleId]),
+    ]);
+    const watchEntry = entries.find((e) => e.titleId === titleId) ?? null;
+    const score = ratingsMap.get(titleId);
+    return {
+      titleId,
+      watchEntry,
+      rating: score !== undefined ? { score } : null,
+    };
+  }
+
   async upsertWatchEntry(
     principal: AuthenticatedPrincipal,
     titleId: string,

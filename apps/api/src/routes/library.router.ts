@@ -169,6 +169,36 @@ export function createLibraryRouter(deps: LibraryRouterDeps): Router {
     }
   });
 
+  router.get("/v1/me/watch-history/:titleId", deps.requireAuth, async (req, res, next) => {
+    try {
+      const titleId = UuidParamSchema.parse(req.params.titleId);
+      const state = await deps.personalLibraryUseCase.getTitlePersonalState(
+        req.principal!,
+        titleId,
+      );
+      res.status(200).json({
+        titleId: state.titleId,
+        watchEntry: state.watchEntry
+          ? {
+              id: state.watchEntry.id,
+              titleId: state.watchEntry.titleId,
+              status: state.watchEntry.status,
+              isFavorite: state.watchEntry.isFavorite,
+              rewatchCount: state.watchEntry.rewatchCount,
+              watchedAt: state.watchEntry.watchedAt
+                ? state.watchEntry.watchedAt.toISOString()
+                : null,
+              notes: state.watchEntry.notes,
+              updatedAt: state.watchEntry.updatedAt.toISOString(),
+            }
+          : null,
+        rating: state.rating,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.put("/v1/me/watch-history/:titleId", deps.requireAuth, async (req, res, next) => {
     try {
       const titleId = UuidParamSchema.parse(req.params.titleId);
