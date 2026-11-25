@@ -265,6 +265,7 @@ export class InMemoryUserRepository implements UserRepository {
       countryCode?: string;
       currencyCode?: string;
       timezone?: string;
+      allowAiDiaryUsage?: boolean;
       defaultDiaryVisibility?: "PRIVATE" | "UNLISTED" | "FRIENDS" | "PUBLIC";
       selectedStreamingServices?: string[];
     },
@@ -273,6 +274,24 @@ export class InMemoryUserRepository implements UserRepository {
     if (!account) return null;
     account.preference = {
       ...account.preference,
+      ...input,
+      updatedAt: new Date(),
+    };
+    return account;
+  }
+
+  async updateProfile(
+    userId: string,
+    input: {
+      displayName?: string;
+      bio?: string | null;
+      isPrivate?: boolean;
+    },
+  ): Promise<UserAccount | null> {
+    const account = this.accounts.get(userId);
+    if (!account) return null;
+    account.profile = {
+      ...account.profile,
       ...input,
       updatedAt: new Date(),
     };

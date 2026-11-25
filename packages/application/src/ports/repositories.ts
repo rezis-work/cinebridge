@@ -35,8 +35,15 @@ export interface UpdatePreferencesInput {
   countryCode?: string;
   currencyCode?: string;
   timezone?: string;
+  allowAiDiaryUsage?: boolean;
   defaultDiaryVisibility?: Visibility;
   selectedStreamingServices?: string[];
+}
+
+export interface UpdateProfileInput {
+  displayName?: string;
+  bio?: string | null;
+  isPrivate?: boolean;
 }
 
 export interface UserRepository {
@@ -47,6 +54,7 @@ export interface UserRepository {
   existsByUsername(username: string): Promise<boolean>;
   createAccountWithOutbox(input: CreateUserAccountInput): Promise<UserAccount>;
   updatePreferences(userId: string, input: UpdatePreferencesInput): Promise<UserAccount | null>;
+  updateProfile?(userId: string, input: UpdateProfileInput): Promise<UserAccount | null>;
 }
 
 export interface CreateSessionInput {

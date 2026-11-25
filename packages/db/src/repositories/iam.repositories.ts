@@ -167,6 +167,7 @@ export class PrismaUserRepository implements UserRepository {
       countryCode?: string;
       currencyCode?: string;
       timezone?: string;
+      allowAiDiaryUsage?: boolean;
       defaultDiaryVisibility?: "PRIVATE" | "UNLISTED" | "FRIENDS" | "PUBLIC";
       selectedStreamingServices?: string[];
     },
@@ -175,6 +176,24 @@ export class PrismaUserRepository implements UserRepository {
     if (!existing) return null;
 
     await this.prisma.preference.update({
+      where: { userId },
+      data: input,
+    });
+    return this.findAccountById(userId);
+  }
+
+  async updateProfile(
+    userId: string,
+    input: {
+      displayName?: string;
+      bio?: string | null;
+      isPrivate?: boolean;
+    },
+  ): Promise<UserAccount | null> {
+    const existing = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!existing) return null;
+
+    await this.prisma.profile.update({
       where: { userId },
       data: input,
     });

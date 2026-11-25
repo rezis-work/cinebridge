@@ -227,4 +227,22 @@ export class DiscoveryEnrichmentUseCase {
     }
     return updated;
   }
+
+  async updateProfile(
+    principal: AuthenticatedPrincipal,
+    input: { displayName?: string; bio?: string | null; isPrivate?: boolean },
+  ): Promise<UserAccount> {
+    if (!this.userRepo.updateProfile) {
+      throw new NotFoundError("User", principal.userId);
+    }
+    const updated = await this.userRepo.updateProfile(principal.userId, {
+      ...(input.displayName !== undefined ? { displayName: input.displayName.trim() } : {}),
+      ...(input.bio !== undefined ? { bio: input.bio ? input.bio.trim() : null } : {}),
+      ...(input.isPrivate !== undefined ? { isPrivate: input.isPrivate } : {}),
+    });
+    if (!updated) {
+      throw new NotFoundError("User", principal.userId);
+    }
+    return updated;
+  }
 }

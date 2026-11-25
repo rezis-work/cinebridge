@@ -47,8 +47,15 @@ export const UpdatePreferencesRequestSchema = z.object({
   countryCode: z.string().length(2).optional(),
   currencyCode: z.string().length(3).optional(),
   timezone: z.string().min(1).max(64).optional(),
+  allowAiDiaryUsage: z.boolean().optional(),
   defaultDiaryVisibility: VisibilitySchema.optional(),
   selectedStreamingServices: z.array(z.string().min(1).max(64)).max(30).optional(),
+});
+
+export const UpdateProfileRequestSchema = z.object({
+  displayName: z.string().trim().min(1).max(80).optional(),
+  bio: z.string().trim().max(500).nullable().optional(),
+  isPrivate: z.boolean().optional(),
 });
 
 export const CurrentUserResponseSchema = z.object({

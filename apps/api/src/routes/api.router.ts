@@ -16,6 +16,7 @@ import {
   LoginRequestSchema,
   SignUpRequestSchema,
   UpdatePreferencesRequestSchema,
+  UpdateProfileRequestSchema,
   type AuthSessionResponse,
   type CurrentUserResponse,
 } from "@cinebridge/contracts";
@@ -194,6 +195,16 @@ export function createApiRouter(deps: RoutesDependencies): Router {
     try {
       const body = UpdatePreferencesRequestSchema.parse(req.body);
       const updated = await deps.discoveryEnrichmentUseCase.updatePreferences(req.principal!, body);
+      res.status(200).json(mapAccountResponse(updated));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch("/v1/me/profile", deps.requireAuth, async (req, res, next) => {
+    try {
+      const body = UpdateProfileRequestSchema.parse(req.body);
+      const updated = await deps.discoveryEnrichmentUseCase.updateProfile(req.principal!, body);
       res.status(200).json(mapAccountResponse(updated));
     } catch (err) {
       next(err);
