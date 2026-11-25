@@ -91,6 +91,12 @@ export interface WatchHistoryStats {
   distinctCountries: string[];
   completedSeriesCount: number;
   watchedByYear: Array<{ year: number; count: number }>;
+  totalWatchedMinutes: number;
+  watchlistMinutes: number;
+  moviesCount: number;
+  seriesCount: number;
+  ratingDistribution: Array<{ score: number; count: number }>;
+  topGenres: Array<{ slug: string; name: string; count: number }>;
 }
 
 export interface SmartCollectionFilter {

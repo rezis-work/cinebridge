@@ -339,16 +339,36 @@ export class PrismaPersonalLibraryRepository implements PersonalLibraryRepositor
     };
     const countries = new Set<string>();
     const yearCounts = new Map<number, number>();
+    const genreCounts = new Map<string, { slug: string; name: string; count: number }>();
     let favoritesCount = 0;
     let totalRewatches = 0;
     let completedSeriesCount = 0;
+    let totalWatchedMinutes = 0;
+    let watchlistMinutes = 0;
+    let moviesCount = 0;
+    let seriesCount = 0;
 
     for (const entry of entries) {
       byStatus[entry.status] += 1;
       if (entry.isFavorite) favoritesCount += 1;
       totalRewatches += entry.rewatchCount;
+
+      const runtime = entry.title?.runtimeMinutes ?? (entry.title?.type === "SERIES" ? 50 : 110);
+      if (entry.status === "WATCHED" || entry.status === "REWATCH") {
+        totalWatchedMinutes += runtime * (1 + Math.max(0, entry.rewatchCount));
+      } else if (entry.status === "WATCH_LATER") {
+        watchlistMinutes += runtime;
+      }
+
+      if (entry.title?.type === "SERIES") seriesCount += 1;
+      else if (entry.title?.type === "MOVIE") moviesCount += 1;
+
       for (const cc of entry.title?.originCountries ?? []) {
         countries.add(cc.toUpperCase());
+      }
+      for (const g of entry.title?.genres ?? []) {
+        const prev = genreCounts.get(g.slug);
+        genreCounts.set(g.slug, { slug: g.slug, name: g.name, count: (prev?.count ?? 0) + 1 });
       }
       if (entry.watchedAt) {
         const y = entry.watchedAt.getUTCFullYear();
@@ -364,6 +384,15 @@ export class PrismaPersonalLibraryRepository implements PersonalLibraryRepositor
         ? Math.round((ratings.reduce((sum, r) => sum + r.score, 0) / ratings.length) * 100) / 100
         : null;
 
+    const scoreBuckets = new Map<number, number>();
+    for (let s = 0.5; s <= 5.0; s += 0.5) scoreBuckets.set(s, 0);
+    for (const r of ratings) {
+      const snapped = Math.round(r.score * 2) / 2;
+      if (scoreBuckets.has(snapped)) {
+        scoreBuckets.set(snapped, (scoreBuckets.get(snapped) ?? 0) + 1);
+      }
+    }
+
     return {
       totalEntries: entries.length,
       byStatus,
@@ -376,6 +405,14 @@ export class PrismaPersonalLibraryRepository implements PersonalLibraryRepositor
       watchedByYear: [...yearCounts.entries()]
         .sort(([a], [b]) => b - a)
         .map(([year, count]) => ({ year, count })),
+      totalWatchedMinutes,
+      watchlistMinutes,
+      moviesCount,
+      seriesCount,
+      ratingDistribution: [...scoreBuckets.entries()].map(([score, count]) => ({ score, count })),
+      topGenres: [...genreCounts.values()]
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+        .slice(0, 8),
     };
   }
 

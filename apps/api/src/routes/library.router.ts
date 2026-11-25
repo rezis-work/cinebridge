@@ -126,7 +126,10 @@ export function createLibraryRouter(deps: LibraryRouterDeps): Router {
                 type: entry.title.type,
                 canonicalTitle: entry.title.canonicalTitle,
                 releaseYear: entry.title.releaseYear,
+                runtimeMinutes: entry.title.runtimeMinutes,
+                originalLanguage: entry.title.originalLanguage,
                 posterUrl: entry.title.posterUrl,
+                genres: entry.title.genres,
               }
             : null,
           updatedAt: entry.updatedAt.toISOString(),
