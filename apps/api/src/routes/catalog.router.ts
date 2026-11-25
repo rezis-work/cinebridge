@@ -26,6 +26,12 @@ import type {
 
 const UuidParamSchema = z.string().uuid();
 
+function toIsoDate(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  if (value instanceof Date) return value.toISOString();
+  return String(value);
+}
+
 function mapSummaryDto(item: TitleSummary) {
   return {
     id: item.id,
@@ -35,7 +41,7 @@ function mapSummaryDto(item: TitleSummary) {
     slug: item.slug,
     overview: item.overview,
     releaseYear: item.releaseYear,
-    releaseDate: item.releaseDate ? item.releaseDate.toISOString() : null,
+    releaseDate: toIsoDate(item.releaseDate),
     runtimeMinutes: item.runtimeMinutes,
     status: item.status,
     originalLanguage: item.originalLanguage,

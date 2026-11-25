@@ -317,10 +317,20 @@ export class GetTrendingTitlesUseCase {
     const cached = await this.cache.get<TitleSummary[]>(cacheKey);
     const nowMs = this.clock.now().getTime();
 
+    const hydrateCachedTitles = (items: TitleSummary[]): TitleSummary[] =>
+      items.map((item) => ({
+        ...item,
+        releaseDate:
+          item.releaseDate && !(item.releaseDate instanceof Date)
+            ? new Date(item.releaseDate as unknown as string)
+            : item.releaseDate,
+      }));
+
     if (cached && cached.expiresAt > nowMs) {
+      const hydrated = hydrateCachedTitles(cached.value);
       return {
-        items: cached.value,
-        attributions: collectAttributions(cached.value),
+        items: hydrated,
+        attributions: collectAttributions(hydrated),
         stale: false,
       };
     }
@@ -335,9 +345,10 @@ export class GetTrendingTitlesUseCase {
       };
     } catch (err) {
       if (cached) {
+        const hydrated = hydrateCachedTitles(cached.value);
         return {
-          items: cached.value,
-          attributions: collectAttributions(cached.value),
+          items: hydrated,
+          attributions: collectAttributions(hydrated),
           stale: true,
         };
       }

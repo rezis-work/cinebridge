@@ -256,7 +256,7 @@ function DiscoverPageContent() {
       try {
         const data = await apiRequest<{
           items?: Array<{ titleId: string; status: string }>;
-        }>("/v1/me/library?status=WATCHLIST&limit=200");
+        }>("/v1/me/watch-history?status=WATCH_LATER&limit=100");
         if (active && data?.items) {
           setWatchlistIds(new Set(data.items.map((entry) => entry.titleId)));
         }
@@ -373,7 +373,7 @@ function DiscoverPageContent() {
       setSavingWatchlistId(titleId);
       try {
         if (alreadySaved) {
-          await apiRequest(`/v1/me/library/${titleId}`, { method: "DELETE" });
+          await apiRequest(`/v1/me/watch-history/${titleId}`, { method: "DELETE" });
           setWatchlistIds((prev) => {
             const next = new Set(prev);
             next.delete(titleId);
@@ -381,9 +381,9 @@ function DiscoverPageContent() {
           });
           showToast("Removed from Watchlist");
         } else {
-          await apiRequest(`/v1/me/library/${titleId}`, {
+          await apiRequest(`/v1/me/watch-history/${titleId}`, {
             method: "PUT",
-            body: JSON.stringify({ status: "WATCHLIST" }),
+            body: JSON.stringify({ status: "WATCH_LATER" }),
           });
           setWatchlistIds((prev) => {
             const next = new Set(prev);
