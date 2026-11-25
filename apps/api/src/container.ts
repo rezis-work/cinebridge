@@ -406,6 +406,7 @@ export function createApiContainer(
 
   const tvProviders = overrides.tvProviders ?? [
     new TvMazeProvider({
+      apiKey: env.TVMAZE_API_KEY,
       baseUrl: env.TVMAZE_API_BASE_URL,
       commercialAllowed: env.TVMAZE_COMMERCIAL_LICENSED,
     }),

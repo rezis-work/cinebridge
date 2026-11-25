@@ -131,7 +131,7 @@ export function createWorkerContainer(
     new TmdbMovieMetadataProvider({
       apiKey: env.TMDB_API_KEY,
       baseUrl: env.TMDB_API_BASE_URL,
-      commercialAllowed: false,
+      commercialAllowed: env.TMDB_COMMERCIAL_LICENSED,
     }),
   ];
   for (const p of movieProviders) {
@@ -140,8 +140,9 @@ export function createWorkerContainer(
 
   const tvProviders = overrides.tvProviders ?? [
     new TvMazeProvider({
+      apiKey: env.TVMAZE_API_KEY,
       baseUrl: env.TVMAZE_API_BASE_URL,
-      commercialAllowed: false,
+      commercialAllowed: env.TVMAZE_COMMERCIAL_LICENSED,
     }),
   ];
   for (const p of tvProviders) {

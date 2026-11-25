@@ -15,6 +15,7 @@ import type { FetchLike } from "./tmdb.provider.js";
 const TVMAZE_ATTRIBUTION = "TV metadata provided by TVmaze (CC BY-SA 4.0).";
 
 export interface TvMazeProviderConfig {
+  apiKey?: string;
   baseUrl?: string;
   commercialAllowed?: boolean;
   fetchFn?: FetchLike;
@@ -86,11 +87,13 @@ export class TvMazeProvider implements TVProvider {
   public readonly redistributableFields: readonly string[] = [];
   public readonly cacheTtlSeconds = 3600;
 
+  private readonly apiKey?: string;
   private readonly baseUrl: string;
   private readonly fetchFn: FetchLike;
   private readonly executor: ResilientProviderExecutor;
 
   constructor(config: TvMazeProviderConfig = {}) {
+    this.apiKey = config.apiKey;
     this.baseUrl = (config.baseUrl ?? "https://api.tvmaze.com").replace(/\/$/, "");
     this.commercialAllowed = config.commercialAllowed ?? false;
     this.licensePolicy = this.commercialAllowed ? "COMMERCIAL_LICENSED" : "CC_BY_SA_ATTRIBUTION";
