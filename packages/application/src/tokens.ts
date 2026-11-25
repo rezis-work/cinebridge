@@ -32,6 +32,8 @@ export const TYPES = {
   PartnerBookingRepository: Symbol.for("PartnerBookingRepository"),
   DeveloperRepository: Symbol.for("DeveloperRepository"),
   DeveloperWebhookDispatcher: Symbol.for("DeveloperWebhookDispatcher"),
+  CommunityRepository: Symbol.for("CommunityRepository"),
+  SearchEngineProvider: Symbol.for("SearchEngineProvider"),
 
   // Provider capability symbols (multi-injected into registries)
   MovieMetadataProvider: Symbol.for("MovieMetadataProvider"),
@@ -92,4 +94,7 @@ export const TYPES = {
 
   // Licensed Developer Platform Use Case
   DeveloperPlatformUseCase: Symbol.for("DeveloperPlatformUseCase"),
+
+  // Phase 10: Film Clubs, Movie Night Outings & Milestones Use Case
+  CommunityExpansionUseCase: Symbol.for("CommunityExpansionUseCase"),
 } as const;

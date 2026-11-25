@@ -19,6 +19,7 @@ import {
   InMemoryCacheService,
   InMemoryCatalogRepository,
   InMemoryCollectionRepository,
+  InMemoryCommunityRepository,
   InMemoryDeveloperRepository,
   InMemoryDeveloperWebhookDispatcher,
   InMemoryDiaryRepository,
@@ -103,6 +104,7 @@ async function createDeveloperHarness(opts?: { monthlyQuota?: number }) {
     billingRepository: new InMemoryBillingRepository(),
     partnerBookingRepository: new InMemoryPartnerBookingRepository(),
     developerRepository: devRepo,
+    communityRepository: new InMemoryCommunityRepository(userRepo),
     developerWebhookDispatcher: webhookDispatcher,
     developerConfig: {
       apiKeyPepper: env.SESSION_TOKEN_PEPPER,

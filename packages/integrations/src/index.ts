@@ -12,3 +12,4 @@ export * from "./ai/openai.provider.js";
 export * from "./billing/stripe.provider.js";
 export * from "./partners/cinema-partner.provider.js";
 export * from "./developer/webhook-dispatcher.js";
+export * from "./search/external-search.provider.js";

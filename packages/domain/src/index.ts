@@ -16,3 +16,5 @@ export * from "./billing.js";
 export * from "./billing-policies.js";
 export * from "./developer.js";
 export * from "./developer-policies.js";
+export * from "./community.js";
+export * from "./community-policies.js";

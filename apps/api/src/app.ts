@@ -16,6 +16,7 @@ import {
   type CinemaPartnerUseCase,
   type CollectionUseCase,
   type CommercialReadinessUseCase,
+  type CommunityExpansionUseCase,
   type DeveloperPlatformUseCase,
   type DiscoveryEnrichmentUseCase,
   type GetAdminStatusUseCase,
@@ -50,6 +51,7 @@ import { createSocialRouter } from "./routes/social.router.js";
 import { createAIRouter } from "./routes/ai.router.js";
 import { createBillingPartnersRouter } from "./routes/billing.router.js";
 import { createDeveloperRouter } from "./routes/developer.router.js";
+import { createCommunityRouter } from "./routes/community.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -199,6 +201,14 @@ export function createExpressApp(
     createDeveloperRouter({
       requireAuth,
       developerUseCase: container.get<DeveloperPlatformUseCase>(TYPES.DeveloperPlatformUseCase),
+    }),
+  );
+
+  app.use(
+    createCommunityRouter({
+      requireAuth,
+      optionalAuth,
+      communityUseCase: container.get<CommunityExpansionUseCase>(TYPES.CommunityExpansionUseCase),
     }),
   );
 

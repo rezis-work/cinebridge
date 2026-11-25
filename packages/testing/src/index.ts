@@ -7,3 +7,4 @@ export * from "./social-in-memory.js";
 export * from "./ai-in-memory.js";
 export * from "./billing-in-memory.js";
 export * from "./developer-in-memory.js";
+export * from "./community-in-memory.js";

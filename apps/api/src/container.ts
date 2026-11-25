@@ -11,6 +11,7 @@ import {
   CinemaPartnerUseCase,
   CollectionUseCase,
   CommercialReadinessUseCase,
+  CommunityExpansionUseCase,
   DeveloperPlatformUseCase,
   DiscoveryEnrichmentUseCase,
   GetAdminStatusUseCase,
@@ -43,6 +44,7 @@ import {
   type CinemaProvider,
   type Clock,
   type CollectionRepository,
+  type CommunityRepository,
   type DeveloperConfig,
   type DeveloperRepository,
   type DeveloperWebhookDispatcher,
@@ -77,6 +79,7 @@ import {
   PrismaBillingRepository,
   PrismaCatalogRepository,
   PrismaCollectionRepository,
+  PrismaCommunityRepository,
   PrismaDeveloperRepository,
   PrismaDiaryRepository,
   PrismaDiscoveryRepository,
@@ -137,6 +140,7 @@ export interface ApiContainerOverrides {
   developerRepository?: DeveloperRepository;
   developerWebhookDispatcher?: DeveloperWebhookDispatcher;
   developerConfig?: DeveloperConfig;
+  communityRepository?: CommunityRepository;
   cacheService?: CacheService;
   storageProvider?: StorageProvider;
   storageConfig?: StorageConfig;
@@ -228,6 +232,7 @@ export function createApiContainer(
     overrides.billingRepository && overrides.partnerBookingRepository,
   );
   const usingCustomDeveloperRepo = Boolean(overrides.developerRepository);
+  const usingCustomCommunityRepo = Boolean(overrides.communityRepository);
 
   let prisma: PrismaClient | null = null;
   if (
@@ -239,7 +244,8 @@ export function createApiContainer(
     !usingCustomSocialRepo ||
     !usingCustomAIRepo ||
     !usingCustomBillingRepos ||
-    !usingCustomDeveloperRepo
+    !usingCustomDeveloperRepo ||
+    !usingCustomCommunityRepo
   ) {
     prisma = overrides.prisma ?? createPrismaClient(env.DATABASE_URL);
     container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
@@ -339,6 +345,14 @@ export function createApiContainer(
       .toConstantValue(overrides.developerRepository!);
   } else {
     container.bind<DeveloperRepository>(TYPES.DeveloperRepository).to(PrismaDeveloperRepository);
+  }
+
+  if (usingCustomCommunityRepo) {
+    container
+      .bind<CommunityRepository>(TYPES.CommunityRepository)
+      .toConstantValue(overrides.communityRepository!);
+  } else {
+    container.bind<CommunityRepository>(TYPES.CommunityRepository).to(PrismaCommunityRepository);
   }
 
   container
@@ -521,6 +535,11 @@ export function createApiContainer(
   container
     .bind<DeveloperPlatformUseCase>(TYPES.DeveloperPlatformUseCase)
     .to(DeveloperPlatformUseCase);
+
+  // Phase 10: Film Clubs, Movie Night Outings & Milestones
+  container
+    .bind<CommunityExpansionUseCase>(TYPES.CommunityExpansionUseCase)
+    .to(CommunityExpansionUseCase);
 
   return { container, prisma, redis, pino: pinoInstance };
 }

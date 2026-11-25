@@ -81,6 +81,12 @@ model User {
   entitlements   Entitlement[]
   partnerBookings PartnerBooking[]
   developerAccount DeveloperAccount?
+  ownedClubs     Club[] @relation("ClubOwner")
+  clubMemberships ClubMember[]
+  clubDiscussions ClubDiscussion[]
+  hostedOutings  Outing[] @relation("OutingHost")
+  outingMemberships OutingMember[]
+  outingPollVotes OutingPollVote[]
 
   @@index([role])
   @@index([deletedAt])
@@ -294,6 +300,8 @@ model Title {
   posts               Post[]
   recommendations     Recommendation[]
   partnerBookings     PartnerBooking[]
+  clubDiscussions     ClubDiscussion[]
+  outings             Outing[]
 
   @@index([type, isTombstoned, popularityScore(sort: Desc)])
   @@index([releaseYear])
@@ -1560,4 +1568,181 @@ model DeveloperWebhookDelivery {
 
   @@index([endpointId, createdAt(sort: Desc)])
   @@map("developer_webhook_deliveries")
+}
+
+// ============================================================
+// Phase 10: Film Clubs, Movie Night Outings & Community Scale
+// ============================================================
+
+enum ClubVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum ClubMemberRole {
+  OWNER
+  MODERATOR
+  MEMBER
+}
+
+enum ClubMemberStatus {
+  ACTIVE
+  INVITED
+  BANNED
+}
+
+enum OutingLegalWatchMode {
+  IN_THEATER
+  LICENSED_STREAMING
+  WATCH_PARTY_SYNC_ONLY
+}
+
+enum OutingStatus {
+  PLANNING
+  CONFIRMED
+  COMPLETED
+  CANCELED
+}
+
+enum OutingRsvpStatus {
+  GOING
+  MAYBE
+  DECLINED
+  INVITED
+}
+
+enum OutingPollKind {
+  DATE
+  VENUE
+  TITLE
+}
+
+model Club {
+  id          String         @id @default(uuid()) @db.Uuid
+  ownerId     String         @map("owner_id") @db.Uuid
+  name        String         @db.VarChar(100)
+  slug        String         @unique @db.VarChar(80)
+  description String?        @db.Text
+  visibility  ClubVisibility @default(PUBLIC)
+  focusGenres String[]       @default([]) @map("focus_genres")
+  isArchived  Boolean        @default(false) @map("is_archived")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner       User             @relation("ClubOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members     ClubMember[]
+  discussions ClubDiscussion[]
+  outings     Outing[]
+
+  @@index([visibility, isArchived])
+  @@map("clubs")
+}
+
+model ClubMember {
+  id       String           @id @default(uuid()) @db.Uuid
+  clubId   String           @map("club_id") @db.Uuid
+  userId   String           @map("user_id") @db.Uuid
+  role     ClubMemberRole   @default(MEMBER)
+  status   ClubMemberStatus @default(ACTIVE)
+  joinedAt DateTime         @default(now()) @map("joined_at") @db.Timestamptz(6)
+
+  club Club @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([clubId, userId])
+  @@index([userId])
+  @@map("club_members")
+}
+
+model ClubDiscussion {
+  id               String    @id @default(uuid()) @db.Uuid
+  clubId           String    @map("club_id") @db.Uuid
+  authorId         String    @map("author_id") @db.Uuid
+  titleId          String?   @map("title_id") @db.Uuid
+  topic            String    @db.VarChar(160)
+  body             String    @db.Text
+  scheduledFor     DateTime? @map("scheduled_for") @db.Timestamptz(6)
+  containsSpoilers Boolean   @default(false) @map("contains_spoilers")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  club   Club   @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  author User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  title  Title? @relation(fields: [titleId], references: [id], onDelete: SetNull)
+
+  @@index([clubId, createdAt(sort: Desc)])
+  @@map("club_discussions")
+}
+
+model Outing {
+  id             String               @id @default(uuid()) @db.Uuid
+  clubId         String?              @map("club_id") @db.Uuid
+  hostUserId     String               @map("host_user_id") @db.Uuid
+  titleId        String?              @map("title_id") @db.Uuid
+  name           String               @db.VarChar(140)
+  description    String?              @db.Text
+  venueShortlist String[]             @default([]) @map("venue_shortlist")
+  proposedDates  String[]             @default([]) @map("proposed_dates")
+  confirmedDate  DateTime?            @map("confirmed_date") @db.Timestamptz(6)
+  confirmedVenue String?              @map("confirmed_venue") @db.VarChar(160)
+  legalWatchMode OutingLegalWatchMode @default(IN_THEATER) @map("legal_watch_mode")
+  status         OutingStatus         @default(PLANNING)
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  club    Club?          @relation(fields: [clubId], references: [id], onDelete: SetNull)
+  host    User           @relation("OutingHost", fields: [hostUserId], references: [id], onDelete: Cascade)
+  title   Title?         @relation(fields: [titleId], references: [id], onDelete: SetNull)
+  members OutingMember[]
+  polls   OutingPoll[]
+
+  @@index([hostUserId, createdAt(sort: Desc)])
+  @@index([clubId])
+  @@map("outings")
+}
+
+model OutingMember {
+  id            String           @id @default(uuid()) @db.Uuid
+  outingId      String           @map("outing_id") @db.Uuid
+  userId        String           @map("user_id") @db.Uuid
+  rsvpStatus    OutingRsvpStatus @default(GOING) @map("rsvp_status")
+  loggedVisitId String?          @map("logged_visit_id") @db.Uuid
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outing Outing @relation(fields: [outingId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([outingId, userId])
+  @@index([userId])
+  @@map("outing_members")
+}
+
+model OutingPoll {
+  id        String         @id @default(uuid()) @db.Uuid
+  outingId  String         @map("outing_id") @db.Uuid
+  question  String         @db.VarChar(200)
+  kind      OutingPollKind
+  options   String[]       @default([])
+  isClosed  Boolean        @default(false) @map("is_closed")
+  closesAt  DateTime?      @map("closes_at") @db.Timestamptz(6)
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  outing Outing           @relation(fields: [outingId], references: [id], onDelete: Cascade)
+  votes  OutingPollVote[]
+
+  @@index([outingId])
+  @@map("outing_polls")
+}
+
+model OutingPollVote {
+  id          String   @id @default(uuid()) @db.Uuid
+  pollId      String   @map("poll_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  optionIndex Int      @map("option_index")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  poll OutingPoll @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, userId])
+  @@map("outing_poll_votes")
 }

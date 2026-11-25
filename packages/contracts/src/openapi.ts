@@ -638,6 +638,48 @@ export function buildOpenApiDocument(version = "0.1.0") {
           responses: { "200": { description: "Commercial readiness report" } },
         },
       },
+      "/clubs": {
+        get: {
+          tags: ["Film Clubs & Outings"],
+          summary: "Browse public film clubs and clubs the authenticated user belongs to",
+          responses: { "200": { description: "List of clubs" } },
+        },
+        post: {
+          tags: ["Film Clubs & Outings"],
+          summary: "Create a public or private film club",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Club created" } },
+        },
+      },
+      "/outings": {
+        get: {
+          tags: ["Film Clubs & Outings"],
+          summary: "List movie night outings hosted by or joined by the authenticated user",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Outings list" } },
+        },
+        post: {
+          tags: ["Film Clubs & Outings"],
+          summary: "Plan a movie night outing with date/venue polls and legal viewing mode",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Outing created" } },
+        },
+      },
+      "/me/milestones": {
+        get: {
+          tags: ["Film Clubs & Outings"],
+          summary: "Get optional bilingual (EN/KA) film milestones and badges from verified activity",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Milestones summary" } },
+        },
+      },
+      "/locales": {
+        get: {
+          tags: ["Localization"],
+          summary: "List supported UI locales (en, ka), currencies, and regional calendar defaults",
+          responses: { "200": { description: "Supported locales" } },
+        },
+      },
     },
   };
 }

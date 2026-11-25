@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { apiRequest, setStoredToken } from "@/lib/api-client";
+import type { LocaleCode } from "@/lib/i18n";
 import type { CurrentAccountDto } from "@/lib/types";
 
 interface AuthContextValue {
@@ -9,6 +10,8 @@ interface AuthContextValue {
   loading: boolean;
   country: string;
   setCountry: (code: string) => void;
+  locale: LocaleCode;
+  setLocale: (loc: LocaleCode) => void;
   refresh: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   signup: (input: {
@@ -27,6 +30,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [account, setAccount] = useState<CurrentAccountDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [country, setCountryState] = useState("GE");
+  const [locale, setLocaleState] = useState<LocaleCode>("en");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const saved = window.localStorage.getItem("cb_locale");
+      if (saved === "ka" || saved === "en") setLocaleState(saved);
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -34,6 +45,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAccount(me);
       if (me.preference.countryCode) {
         setCountryState(me.preference.countryCode);
+      }
+      if (me.preference.locale === "ka" || me.preference.locale === "en") {
+        setLocaleState(me.preference.locale);
       }
     } catch {
       setAccount(null);
@@ -57,6 +71,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             countryCode: upper,
             currencyCode: upper === "GE" ? "GEL" : "USD",
           }),
+        })
+          .then((updated) => setAccount(updated))
+          .catch(() => undefined);
+      }
+    },
+    [account],
+  );
+
+  const setLocale = useCallback(
+    (loc: LocaleCode) => {
+      setLocaleState(loc);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("cb_locale", loc);
+      }
+      if (account) {
+        void apiRequest<CurrentAccountDto>("/v1/me/preferences", {
+          method: "PATCH",
+          body: JSON.stringify({ locale: loc }),
         })
           .then((updated) => setAccount(updated))
           .catch(() => undefined);
@@ -116,7 +148,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ account, loading, country, setCountry, refresh, login, signup, logout }}
+      value={{
+        account,
+        loading,
+        country,
+        setCountry,
+        locale,
+        setLocale,
+        refresh,
+        login,
+        signup,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>
