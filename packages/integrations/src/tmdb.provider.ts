@@ -3,6 +3,8 @@ import type {
   MovieMetadataProvider,
   NormalizedCreditInput,
   NormalizedMediaInput,
+  NormalizedPersonDetail,
+  NormalizedPersonExternalCredit,
   NormalizedReleaseInput,
   NormalizedTitleInput,
   ProviderHealthSnapshot,
@@ -318,6 +320,130 @@ export class TmdbMovieMetadataProvider implements MovieMetadataProvider {
         },
       );
       return this.normalizeMovie(data);
+    } catch (err) {
+      if (err instanceof ProviderHttpError && err.statusCode === 404) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async getPersonByExternalId(externalId: string): Promise<NormalizedPersonDetail | null> {
+    try {
+      const data = await this.requestJson<{
+        id: number;
+        name: string;
+        known_for_department?: string | null;
+        biography?: string | null;
+        birthday?: string | null;
+        deathday?: string | null;
+        place_of_birth?: string | null;
+        profile_path?: string | null;
+        also_known_as?: string[];
+        imdb_id?: string | null;
+        homepage?: string | null;
+        external_ids?: { imdb_id?: string | null };
+        combined_credits?: {
+          cast?: Array<{
+            id: number;
+            media_type?: "movie" | "tv" | string;
+            title?: string;
+            name?: string;
+            release_date?: string | null;
+            first_air_date?: string | null;
+            character?: string | null;
+            poster_path?: string | null;
+            popularity?: number;
+          }>;
+          crew?: Array<{
+            id: number;
+            media_type?: "movie" | "tv" | string;
+            title?: string;
+            name?: string;
+            release_date?: string | null;
+            first_air_date?: string | null;
+            job?: string | null;
+            department?: string | null;
+            poster_path?: string | null;
+            popularity?: number;
+          }>;
+        };
+      }>(`/person/${encodeURIComponent(externalId)}`, {
+        language: "en-US",
+        append_to_response: "combined_credits,external_ids",
+      });
+
+      const parsedBirth = data.birthday ? new Date(`${data.birthday}T00:00:00.000Z`) : null;
+      const validBirth = parsedBirth && !Number.isNaN(parsedBirth.getTime()) ? parsedBirth : null;
+
+      const dedupedCredits = new Map<string, NormalizedPersonExternalCredit>();
+      for (const c of data.combined_credits?.cast ?? []) {
+        if (!c.id || (c.media_type !== "movie" && c.media_type !== "tv")) continue;
+        const title = (c.title ?? c.name ?? "").trim();
+        if (!title) continue;
+        const rawDate = c.release_date ?? c.first_air_date ?? "";
+        const yr = rawDate ? Number.parseInt(rawDate.slice(0, 4), 10) : NaN;
+        const key = `${c.media_type}:${c.id}:Acting`;
+        if (!dedupedCredits.has(key)) {
+          dedupedCredits.set(key, {
+            provider: this.providerId,
+            externalId: String(c.id),
+            mediaType: c.media_type === "tv" ? "SERIES" : "MOVIE",
+            title,
+            releaseYear: Number.isFinite(yr) ? yr : null,
+            characterName: c.character?.trim() || null,
+            roleName: "Actor",
+            department: "Acting",
+            posterUrl: c.poster_path ? `${TMDB_IMAGE_BASE}${c.poster_path}` : null,
+            popularityScore: c.popularity ?? 0,
+          });
+        }
+      }
+      for (const c of data.combined_credits?.crew ?? []) {
+        if (!c.id || (c.media_type !== "movie" && c.media_type !== "tv")) continue;
+        const title = (c.title ?? c.name ?? "").trim();
+        if (!title) continue;
+        const job = c.job?.trim() || "Crew";
+        const dept = c.department?.trim() || "Production";
+        const rawDate = c.release_date ?? c.first_air_date ?? "";
+        const yr = rawDate ? Number.parseInt(rawDate.slice(0, 4), 10) : NaN;
+        const key = `${c.media_type}:${c.id}:${job}`;
+        if (!dedupedCredits.has(key)) {
+          dedupedCredits.set(key, {
+            provider: this.providerId,
+            externalId: String(c.id),
+            mediaType: c.media_type === "tv" ? "SERIES" : "MOVIE",
+            title,
+            releaseYear: Number.isFinite(yr) ? yr : null,
+            characterName: null,
+            roleName: job,
+            department: dept,
+            posterUrl: c.poster_path ? `${TMDB_IMAGE_BASE}${c.poster_path}` : null,
+            popularityScore: c.popularity ?? 0,
+          });
+        }
+      }
+
+      const sortedCredits = [...dedupedCredits.values()]
+        .sort((a, b) => b.popularityScore - a.popularityScore)
+        .slice(0, 40);
+
+      return {
+        provider: this.providerId,
+        externalId: String(data.id),
+        canonicalName: data.name.trim(),
+        knownForDepartment: data.known_for_department ?? null,
+        biography: data.biography?.trim() || null,
+        birthDate: validBirth,
+        deathDate: data.deathday ?? null,
+        placeOfBirth: data.place_of_birth ?? null,
+        profileImageUrl: data.profile_path ? `${TMDB_IMAGE_BASE}${data.profile_path}` : null,
+        aliases: (data.also_known_as ?? []).map((a) => a.trim()).filter(Boolean).slice(0, 12),
+        imdbId: data.imdb_id ?? data.external_ids?.imdb_id ?? null,
+        homepage: data.homepage ?? null,
+        credits: sortedCredits,
+        attributionText: this.attributionText,
+      };
     } catch (err) {
       if (err instanceof ProviderHttpError && err.statusCode === 404) {
         return null;

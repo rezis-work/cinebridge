@@ -13,6 +13,7 @@ import {
   AdminResolveMergeReviewRequestSchema,
   AdminTriggerSyncRequestSchema,
   SearchCatalogQuerySchema,
+  SearchPeopleQuerySchema,
   TitleAvailabilityQuerySchema,
   TitleTrailersQuerySchema,
   TrendingCatalogQuerySchema,
@@ -125,10 +126,62 @@ export function createCatalogRouter(deps: CatalogRouterDeps): Router {
     }
   });
 
+  router.get("/v1/catalog/people", async (req, res, next) => {
+    try {
+      const query = SearchPeopleQuerySchema.parse(req.query);
+      const page = await deps.searchCatalogUseCase.searchPeople(query);
+      res.status(200).json({
+        items: page.items.map((p) => ({
+          id: p.id,
+          canonicalName: p.canonicalName,
+          knownForDepartment: p.knownForDepartment,
+          profileImageUrl: p.profileImageUrl,
+          birthDate: toIsoDate(p.birthDate),
+          creditsCount: p.creditsCount,
+          knownForTitles: p.knownForTitles,
+        })),
+        totalCount: page.totalCount,
+        page: page.page,
+        pageSize: page.pageSize,
+        totalPages: page.totalPages,
+        hasPrevPage: page.hasPrevPage,
+        hasNextPage: page.hasNextPage,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/v1/catalog/people/:id", async (req, res, next) => {
+    try {
+      const id = UuidParamSchema.parse(req.params.id);
+      const person = await deps.searchCatalogUseCase.getPersonDetail(id);
+      res.status(200).json({
+        id: person.id,
+        canonicalName: person.canonicalName,
+        knownForDepartment: person.knownForDepartment,
+        biography: person.biography,
+        birthDate: toIsoDate(person.birthDate),
+        deathDate: person.deathDate ?? null,
+        placeOfBirth: person.placeOfBirth ?? null,
+        profileImageUrl: person.profileImageUrl,
+        aliases: person.aliases,
+        imdbId: person.imdbId ?? null,
+        homepage: person.homepage ?? null,
+        filmography: person.filmography,
+        externalCredits: person.externalCredits ?? [],
+        attributions: person.attributions,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get("/v1/catalog/titles/:id", async (req, res, next) => {
     try {
       const id = UuidParamSchema.parse(req.params.id);
-      const detail = await deps.getTitleDetailUseCase.execute(id);
+      const rawDetail = await deps.getTitleDetailUseCase.execute(id);
+      const detail = await deps.searchCatalogUseCase.enrichTitleIfSparse(rawDetail);
       res.status(200).json({
         ...mapSummaryDto(detail),
         credits: detail.credits.map((c) => ({

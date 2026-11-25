@@ -7,8 +7,11 @@ import type {
   CatalogSearchPage,
   CatalogSearchParams,
   NormalizedTitleInput,
+  PeopleSearchPage,
+  PeopleSearchParams,
   ProviderOpsRepository,
   UpcomingEpisodeItem,
+  UpdatePersonMetadataInput,
   UpsertCatalogTitleResult,
 } from "@cinebridge/application";
 import {
@@ -18,6 +21,7 @@ import {
   type ExistingTitleCandidate,
   type LicensePolicy,
   type MergeReviewStatus,
+  type PersonDetail,
   type ProviderConfig,
   type ProviderUsage,
   type Season,
@@ -798,6 +802,198 @@ export class PrismaCatalogRepository implements CatalogRepository {
         max: yearAgg._max.releaseYear ?? null,
       },
     };
+  }
+
+  async searchPeople(params: PeopleSearchParams): Promise<PeopleSearchPage> {
+    const query = params.q?.trim();
+    let matchedIds: string[] | null = null;
+
+    if (query && query.length > 0) {
+      const rawMatches = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id
+        FROM people
+        WHERE canonical_name ILIKE ${`%${query}%`}
+          OR similarity(canonical_name, ${query}) > 0.22
+          OR EXISTS (
+            SELECT 1 FROM unnest(aliases) AS a WHERE a ILIKE ${`%${query}%`}
+          )
+        ORDER BY
+          GREATEST(
+            similarity(canonical_name, ${query}),
+            CASE WHEN canonical_name ILIKE ${`${query}%`} THEN 1.0 ELSE 0.0 END
+          ) DESC
+        LIMIT 200
+      `);
+      matchedIds = rawMatches.map((r) => r.id);
+      if (matchedIds.length === 0) {
+        const pageNum = params.page ?? 1;
+        return {
+          items: [],
+          totalCount: 0,
+          page: pageNum,
+          pageSize: params.limit,
+          totalPages: 1,
+          hasPrevPage: pageNum > 1,
+          hasNextPage: false,
+        };
+      }
+    }
+
+    const where: Prisma.PersonWhereInput = {
+      ...(matchedIds ? { id: { in: matchedIds } } : {}),
+      ...(params.department
+        ? { knownForDepartment: { equals: params.department, mode: "insensitive" } }
+        : {}),
+    };
+
+    const currentPage = Math.max(1, params.page ?? 1);
+    const offset = (currentPage - 1) * params.limit;
+
+    const [totalCount, rows] = await Promise.all([
+      this.prisma.person.count({ where }),
+      this.prisma.person.findMany({
+        where,
+        include: {
+          _count: { select: { credits: true } },
+          credits: {
+            include: {
+              title: {
+                include: {
+                  mediaAssets: { where: { kind: "POSTER" }, take: 1 },
+                },
+              },
+            },
+            orderBy: { title: { popularityScore: "desc" } },
+            take: 4,
+          },
+        },
+        orderBy: [{ credits: { _count: "desc" } }, { canonicalName: "asc" }],
+        skip: offset,
+        take: params.limit,
+      }),
+    ]);
+
+    const items = rows.map((row) => {
+      const seen = new Set<string>();
+      const knownForTitles: Array<{
+        id: string;
+        canonicalTitle: string;
+        releaseYear: number | null;
+        posterUrl: string | null;
+        type: TitleType;
+      }> = [];
+      for (const c of row.credits) {
+        if (!c.title || c.title.isTombstoned || seen.has(c.title.id)) continue;
+        seen.add(c.title.id);
+        knownForTitles.push({
+          id: c.title.id,
+          canonicalTitle: c.title.canonicalTitle,
+          releaseYear: c.title.releaseYear,
+          posterUrl: c.title.mediaAssets[0]?.sourceUrl ?? null,
+          type: c.title.type,
+        });
+      }
+      return {
+        id: row.id,
+        canonicalName: row.canonicalName,
+        knownForDepartment: row.knownForDepartment,
+        profileImageUrl: row.profileImageUrl,
+        birthDate: row.birthDate,
+        creditsCount: row._count.credits,
+        knownForTitles,
+      };
+    });
+
+    const totalPages = Math.max(1, Math.ceil(totalCount / params.limit));
+    return {
+      items,
+      totalCount,
+      page: currentPage,
+      pageSize: params.limit,
+      totalPages,
+      hasPrevPage: currentPage > 1,
+      hasNextPage: currentPage < totalPages,
+    };
+  }
+
+  async getPersonDetailById(personId: string): Promise<PersonDetail | null> {
+    const row = await this.prisma.person.findUnique({
+      where: { id: personId },
+      include: {
+        externalIdentifiers: true,
+        credits: {
+          include: {
+            title: {
+              include: {
+                genres: { include: { genre: true } },
+                mediaAssets: true,
+              },
+            },
+          },
+          orderBy: [{ title: { releaseYear: "desc" } }, { title: { popularityScore: "desc" } }],
+        },
+      },
+    });
+    if (!row) return null;
+
+    const activeCredits = row.credits.filter((c) => c.title && !c.title.isTombstoned);
+    const titleIds = [...new Set(activeCredits.map((c) => c.title.id))];
+    const attrMap = await this.loadAttributionsMap(titleIds);
+    const attributions = new Set<string>();
+    for (const list of attrMap.values()) {
+      for (const a of list) attributions.add(a);
+    }
+
+    return {
+      id: row.id,
+      canonicalName: row.canonicalName,
+      knownForDepartment: row.knownForDepartment,
+      biography: row.biography,
+      birthDate: row.birthDate,
+      profileImageUrl: row.profileImageUrl,
+      aliases: row.aliases,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      externalIdentifiers: row.externalIdentifiers,
+      filmography: activeCredits.map((c) => ({
+        creditId: c.id,
+        department: c.department,
+        roleName: c.roleName,
+        characterName: c.characterName,
+        billingOrder: c.billingOrder,
+        title: {
+          id: c.title.id,
+          type: c.title.type,
+          canonicalTitle: c.title.canonicalTitle,
+          slug: c.title.slug,
+          releaseYear: c.title.releaseYear,
+          posterUrl: c.title.mediaAssets.find((m) => m.kind === "POSTER")?.sourceUrl ?? null,
+          backdropUrl: c.title.mediaAssets.find((m) => m.kind === "BACKDROP")?.sourceUrl ?? null,
+          popularityScore: c.title.popularityScore,
+          genres: c.title.genres.map((g) => ({
+            id: g.genre.id,
+            slug: g.genre.slug,
+            name: g.genre.name,
+          })),
+        },
+      })),
+      attributions: [...attributions],
+    };
+  }
+
+  async updatePersonMetadata(personId: string, input: UpdatePersonMetadataInput): Promise<void> {
+    await this.prisma.person.update({
+      where: { id: personId },
+      data: {
+        ...(input.knownForDepartment !== undefined
+          ? { knownForDepartment: input.knownForDepartment }
+          : {}),
+        ...(input.biography !== undefined ? { biography: input.biography } : {}),
+        ...(input.birthDate !== undefined ? { birthDate: input.birthDate } : {}),
+        ...(input.profileImageUrl !== undefined ? { profileImageUrl: input.profileImageUrl } : {}),
+        ...(input.aliases !== undefined ? { aliases: input.aliases } : {}),
+      },
+    });
   }
 
   async getTrendingTitles(params: { type?: TitleType; limit: number }): Promise<TitleSummary[]> {

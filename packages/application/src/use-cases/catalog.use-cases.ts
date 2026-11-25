@@ -8,6 +8,8 @@ import {
   type AuthenticatedPrincipal,
   type CatalogMergeReview,
   type MergeReviewStatus,
+  type PersonDetail,
+  type PersonExternalCredit,
   type SyncJob,
   type TitleDetail,
   type TitleSummary,
@@ -19,6 +21,8 @@ import type {
   CatalogFacets,
   CatalogRepository,
   CatalogSearchParams,
+  PeopleSearchPage,
+  PeopleSearchParams,
   ProviderOpsRepository,
   UpcomingEpisodeItem,
 } from "../ports/catalog.js";
@@ -242,6 +246,160 @@ export class SearchCatalogUseCase {
       languages: [],
       yearRange: { min: null, max: null },
     };
+  }
+
+  async searchPeople(params: PeopleSearchParams): Promise<PeopleSearchPage> {
+    if (this.catalogRepo.searchPeople) {
+      return this.catalogRepo.searchPeople(params);
+    }
+    return {
+      items: [],
+      totalCount: 0,
+      page: params.page ?? 1,
+      pageSize: params.limit,
+      totalPages: 1,
+      hasPrevPage: false,
+      hasNextPage: false,
+    };
+  }
+
+  async getPersonDetail(personId: string): Promise<PersonDetail> {
+    if (!this.catalogRepo.getPersonDetailById) {
+      throw new NotFoundError("Person", personId);
+    }
+    const person = await this.catalogRepo.getPersonDetailById(personId);
+    if (!person) {
+      throw new NotFoundError("Person", personId);
+    }
+
+    const attributions = new Set<string>(person.attributions);
+    let placeOfBirth: string | null = null;
+    let deathDate: string | null = null;
+    let imdbId: string | null = null;
+    let homepage: string | null = null;
+    let externalCredits: PersonExternalCredit[] = [];
+
+    // Enrich biography, portrait, birthplace & extended filmography live from TMDB or TVmaze
+    const tmdbExt = person.externalIdentifiers.find((e) => e.provider === "tmdb");
+    const tvmazeExt = person.externalIdentifiers.find((e) => e.provider === "tvmaze");
+
+    if (tmdbExt) {
+      try {
+        const tmdb = this.registry.getMovieProvider("tmdb");
+        if (tmdb.getPersonByExternalId) {
+          const live = await tmdb.getPersonByExternalId(tmdbExt.externalId);
+          if (live) {
+            attributions.add(live.attributionText);
+            placeOfBirth = live.placeOfBirth;
+            deathDate = live.deathDate;
+            imdbId = live.imdbId;
+            homepage = live.homepage;
+
+            // Persist newly discovered bio/portrait/birthDate/aliases back into Postgres
+            const needsDbUpdate =
+              (!person.biography && Boolean(live.biography)) ||
+              (!person.profileImageUrl && Boolean(live.profileImageUrl)) ||
+              (!person.birthDate && Boolean(live.birthDate)) ||
+              (person.aliases.length === 0 && live.aliases.length > 0);
+
+            if (needsDbUpdate && this.catalogRepo.updatePersonMetadata) {
+              await this.catalogRepo.updatePersonMetadata(person.id, {
+                knownForDepartment: person.knownForDepartment ?? live.knownForDepartment,
+                biography: person.biography ?? live.biography,
+                birthDate: person.birthDate ?? live.birthDate,
+                profileImageUrl: person.profileImageUrl ?? live.profileImageUrl,
+                aliases: person.aliases.length > 0 ? person.aliases : live.aliases,
+              });
+            }
+
+            person.knownForDepartment = person.knownForDepartment ?? live.knownForDepartment;
+            person.biography = person.biography ?? live.biography;
+            person.birthDate = person.birthDate ?? live.birthDate;
+            person.profileImageUrl = person.profileImageUrl ?? live.profileImageUrl;
+            if (person.aliases.length === 0) person.aliases = live.aliases;
+
+            // Cross-reference external TMDB credits against titles already in CineBridge
+            const resolvedCredits: PersonExternalCredit[] = [];
+            for (const c of live.credits) {
+              const localId = await this.catalogRepo.findTitleIdByExternalId("tmdb", c.externalId);
+              resolvedCredits.push({
+                ...c,
+                localTitleId: localId,
+              });
+            }
+            externalCredits = resolvedCredits;
+          }
+        }
+      } catch {
+        // Non-fatal: gracefully return local DB data if TMDB is unavailable
+      }
+    } else if (tvmazeExt && (!person.profileImageUrl || !person.birthDate)) {
+      try {
+        const tvmaze = this.registry.getTVProvider("tvmaze");
+        if (tvmaze.getPersonByExternalId) {
+          const live = await tvmaze.getPersonByExternalId(tvmazeExt.externalId);
+          if (live) {
+            attributions.add(live.attributionText);
+            placeOfBirth = live.placeOfBirth;
+            deathDate = live.deathDate;
+            if (this.catalogRepo.updatePersonMetadata) {
+              await this.catalogRepo.updatePersonMetadata(person.id, {
+                birthDate: person.birthDate ?? live.birthDate,
+                profileImageUrl: person.profileImageUrl ?? live.profileImageUrl,
+              });
+            }
+            person.birthDate = person.birthDate ?? live.birthDate;
+            person.profileImageUrl = person.profileImageUrl ?? live.profileImageUrl;
+          }
+        }
+      } catch {
+        // Graceful fallback
+      }
+    }
+
+    return {
+      ...person,
+      placeOfBirth,
+      deathDate,
+      imdbId,
+      homepage,
+      externalCredits,
+      attributions: [...attributions],
+    };
+  }
+
+  /**
+   * Lazily hydrates cast/crew/runtime/seasons for catalog titles imported via summary lists.
+   */
+  async enrichTitleIfSparse(detail: TitleDetail): Promise<TitleDetail> {
+    if (detail.credits.length > 0) return detail;
+
+    try {
+      const tmdbExt = detail.externalIdentifiers.find((e) => e.provider === "tmdb");
+      const tvmazeExt = detail.externalIdentifiers.find((e) => e.provider === "tvmaze");
+
+      if (detail.type === "MOVIE" && tmdbExt) {
+        const tmdb = this.registry.getMovieProvider("tmdb");
+        const enriched = await tmdb.getMovieByExternalId(tmdbExt.externalId);
+        if (enriched) {
+          await this.syncItem.execute(enriched);
+          const refreshed = await this.catalogRepo.getTitleDetailById(detail.id);
+          if (refreshed) return refreshed;
+        }
+      } else if (detail.type === "SERIES" && tvmazeExt) {
+        const tvmaze = this.registry.getTVProvider("tvmaze");
+        const enriched = await tvmaze.getSeriesByExternalId(tvmazeExt.externalId);
+        if (enriched) {
+          await this.syncItem.execute(enriched);
+          const refreshed = await this.catalogRepo.getTitleDetailById(detail.id);
+          if (refreshed) return refreshed;
+        }
+      }
+    } catch {
+      // Non-fatal: fall back cleanly to existing title detail
+    }
+
+    return detail;
   }
 
   async execute(

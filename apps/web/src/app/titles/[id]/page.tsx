@@ -604,10 +604,17 @@ export default function TitleDetailPage() {
                 <p className="mt-1.5 text-xs text-slate-400">
                   Directed by{" "}
                   <span className="font-semibold text-amber-200">
-                    {directors
-                      .slice(0, 3)
-                      .map((d) => d.person.canonicalName)
-                      .join(", ")}
+                    {directors.slice(0, 3).map((d, idx) => (
+                      <React.Fragment key={d.id}>
+                        {idx > 0 ? ", " : ""}
+                        <Link
+                          href={`/people/${d.person.id}`}
+                          className="underline decoration-amber-400/40 underline-offset-2 transition hover:text-amber-100 hover:decoration-amber-300"
+                        >
+                          {d.person.canonicalName}
+                        </Link>
+                      </React.Fragment>
+                    ))}
                   </span>
                 </p>
               )}
@@ -1083,17 +1090,18 @@ export default function TitleDetailPage() {
           {castMembers.length > 0 && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {castMembers.slice(0, 12).map((c) => (
-                <div
+                <Link
                   key={c.id}
-                  className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#131826]"
+                  href={`/people/${c.person.id}`}
+                  className="group overflow-hidden rounded-2xl border border-white/[0.08] bg-[#131826] transition hover:-translate-y-0.5 hover:border-amber-400/50 hover:shadow-lg hover:shadow-amber-500/10"
                 >
-                  <div className="aspect-[4/5] w-full bg-slate-900">
+                  <div className="aspect-[4/5] w-full overflow-hidden bg-slate-900">
                     {c.person.profileImageUrl ? (
                       <img
                         src={c.person.profileImageUrl}
                         alt={c.person.canonicalName}
                         loading="lazy"
-                        className="h-full w-full object-cover object-top"
+                        className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-105"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950 text-lg font-bold text-slate-500">
@@ -1102,14 +1110,14 @@ export default function TitleDetailPage() {
                     )}
                   </div>
                   <div className="p-2.5">
-                    <p className="line-clamp-1 text-xs font-bold text-white">
+                    <p className="line-clamp-1 text-xs font-bold text-white transition group-hover:text-amber-300">
                       {c.person.canonicalName}
                     </p>
                     <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
                       {c.characterName ? c.characterName : c.roleName}
                     </p>
                   </div>
-                </div>
+                </Link>
               ))}
             </div>
           )}
@@ -1117,13 +1125,14 @@ export default function TitleDetailPage() {
           {crewMembers.length > 0 && (
             <div className="flex flex-wrap gap-2 pt-2">
               {crewMembers.slice(0, 8).map((c) => (
-                <div
+                <Link
                   key={c.id}
-                  className="rounded-xl border border-white/[0.08] bg-[#131826] px-3 py-2 text-xs"
+                  href={`/people/${c.person.id}`}
+                  className="rounded-xl border border-white/[0.08] bg-[#131826] px-3 py-2 text-xs transition hover:border-amber-400/50 hover:bg-amber-400/10"
                 >
                   <span className="font-semibold text-white">{c.person.canonicalName}</span>
                   <span className="ml-1.5 text-amber-300/90">· {c.roleName}</span>
-                </div>
+                </Link>
               ))}
             </div>
           )}

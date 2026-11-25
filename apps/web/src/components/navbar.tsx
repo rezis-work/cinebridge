@@ -37,6 +37,13 @@ const PRIMARY_NAV = [
 
 const EXPLORE_NAV = [
   {
+    href: "/people",
+    labelKey: "nav.people",
+    description: "Browse actors, directors & full filmographies",
+    icon: User,
+    accent: "text-rose-300 bg-rose-400/15",
+  },
+  {
     href: "/companion",
     labelKey: "nav.companion",
     description: "Grounded AI recommendations & ticket parser",

@@ -3,6 +3,7 @@ import type {
   NormalizedCreditInput,
   NormalizedEpisodeInput,
   NormalizedMediaInput,
+  NormalizedPersonDetail,
   NormalizedSeasonInput,
   NormalizedTitleInput,
   ProviderHealthSnapshot,
@@ -272,6 +273,58 @@ export class TvMazeProvider implements TVProvider {
       if (uniqueById.size >= limit) break;
     }
     return [...uniqueById.values()].map((show) => this.normalizeShow(show));
+  }
+
+  async getPersonByExternalId(externalId: string): Promise<NormalizedPersonDetail | null> {
+    try {
+      const data = await this.requestJson<{
+        id: number;
+        name: string;
+        birthday?: string | null;
+        deathday?: string | null;
+        country?: { name?: string | null } | null;
+        image?: { medium?: string; original?: string } | null;
+        _embedded?: {
+          castcredits?: Array<{
+            _embedded?: {
+              show?: {
+                id: number;
+                name: string;
+                premiered?: string | null;
+                weight?: number;
+                image?: { medium?: string; original?: string } | null;
+              };
+              character?: { name?: string | null };
+            };
+          }>;
+        };
+      }>(`/people/${encodeURIComponent(externalId)}?embed=castcredits`);
+
+      const parsedBirth = data.birthday ? new Date(`${data.birthday}T00:00:00.000Z`) : null;
+      const validBirth = parsedBirth && !Number.isNaN(parsedBirth.getTime()) ? parsedBirth : null;
+
+      return {
+        provider: this.providerId,
+        externalId: String(data.id),
+        canonicalName: data.name.trim(),
+        knownForDepartment: "Acting",
+        biography: null,
+        birthDate: validBirth,
+        deathDate: data.deathday ?? null,
+        placeOfBirth: data.country?.name ?? null,
+        profileImageUrl: data.image?.original ?? data.image?.medium ?? null,
+        aliases: [],
+        imdbId: null,
+        homepage: null,
+        credits: [],
+        attributionText: this.attributionText,
+      };
+    } catch (err) {
+      if (err instanceof ProviderHttpError && err.statusCode === 404) {
+        return null;
+      }
+      throw err;
+    }
   }
 
   getHealth(): ProviderHealthSnapshot {

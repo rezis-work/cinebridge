@@ -96,6 +96,66 @@ export interface Person {
   updatedAt: Date;
 }
 
+export interface PersonCreditEntry {
+  creditId: string;
+  department: string;
+  roleName: string;
+  characterName: string | null;
+  billingOrder: number | null;
+  title: {
+    id: string;
+    type: TitleType;
+    canonicalTitle: string;
+    slug: string;
+    releaseYear: number | null;
+    posterUrl: string | null;
+    backdropUrl: string | null;
+    popularityScore: number;
+    genres: Genre[];
+  };
+}
+
+export interface PersonExternalCredit {
+  provider: string;
+  externalId: string;
+  mediaType: TitleType;
+  title: string;
+  releaseYear: number | null;
+  characterName: string | null;
+  roleName: string;
+  department: string;
+  posterUrl: string | null;
+  popularityScore: number;
+  localTitleId: string | null;
+}
+
+export interface PersonSummary {
+  id: string;
+  canonicalName: string;
+  knownForDepartment: string | null;
+  profileImageUrl: string | null;
+  birthDate: Date | null;
+  creditsCount: number;
+  knownForTitles: Array<{
+    id: string;
+    canonicalTitle: string;
+    releaseYear: number | null;
+    posterUrl: string | null;
+    type: TitleType;
+  }>;
+}
+
+export interface PersonDetail extends Person {
+  placeOfBirth?: string | null;
+  deathDate?: string | null;
+  imdbId?: string | null;
+  homepage?: string | null;
+  externalIdentifiers: ExternalIdentifier[];
+  filmography: PersonCreditEntry[];
+  externalCredits?: PersonExternalCredit[];
+  attributions: string[];
+}
+
 export interface Credit {
   id: string;
   titleId: string;

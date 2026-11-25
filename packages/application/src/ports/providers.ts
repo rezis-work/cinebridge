@@ -114,16 +114,48 @@ export interface NormalizedTitleInput {
   sourceUpdatedAt?: Date | null;
 }
 
+export interface NormalizedPersonExternalCredit {
+  provider: string;
+  externalId: string;
+  mediaType: TitleType;
+  title: string;
+  releaseYear: number | null;
+  characterName: string | null;
+  roleName: string;
+  department: string;
+  posterUrl: string | null;
+  popularityScore: number;
+}
+
+export interface NormalizedPersonDetail {
+  provider: string;
+  externalId: string;
+  canonicalName: string;
+  knownForDepartment: string | null;
+  biography: string | null;
+  birthDate: Date | null;
+  deathDate: string | null;
+  placeOfBirth: string | null;
+  profileImageUrl: string | null;
+  aliases: string[];
+  imdbId: string | null;
+  homepage: string | null;
+  credits: NormalizedPersonExternalCredit[];
+  attributionText: string;
+}
+
 export interface MovieMetadataProvider extends ProviderDescriptor {
   searchMovies(query: string, opts?: { locale?: string; limit?: number }): Promise<NormalizedTitleInput[]>;
   getTrendingMovies(opts?: { locale?: string; limit?: number }): Promise<NormalizedTitleInput[]>;
   getMovieByExternalId(externalId: string, locale?: string): Promise<NormalizedTitleInput | null>;
+  getPersonByExternalId?(externalId: string): Promise<NormalizedPersonDetail | null>;
 }
 
 export interface TVProvider extends ProviderDescriptor {
   searchSeries(query: string, opts?: { limit?: number }): Promise<NormalizedTitleInput[]>;
   getSeriesByExternalId(externalId: string): Promise<NormalizedTitleInput | null>;
   getScheduledSeries(opts?: { dateIso?: string; limit?: number }): Promise<NormalizedTitleInput[]>;
+  getPersonByExternalId?(externalId: string): Promise<NormalizedPersonDetail | null>;
 }
 
 export interface NormalizedOfferInput {

@@ -4,6 +4,8 @@ import type {
   ExistingTitleCandidate,
   LicensePolicy,
   MergeReviewStatus,
+  PersonDetail,
+  PersonSummary,
   ProviderConfig,
   ProviderUsage,
   Season,
@@ -79,6 +81,31 @@ export interface UpsertCatalogTitleResult {
   action: "created" | "updated";
 }
 
+export interface PeopleSearchParams {
+  q?: string;
+  department?: string;
+  page?: number;
+  limit: number;
+}
+
+export interface PeopleSearchPage {
+  items: PersonSummary[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasPrevPage: boolean;
+  hasNextPage: boolean;
+}
+
+export interface UpdatePersonMetadataInput {
+  knownForDepartment?: string | null;
+  biography?: string | null;
+  birthDate?: Date | null;
+  profileImageUrl?: string | null;
+  aliases?: string[];
+}
+
 export interface CatalogRepository {
   findTitleIdByExternalId(provider: string, externalId: string): Promise<string | null>;
   findDeduplicationCandidates(input: {
@@ -110,6 +137,9 @@ export interface CatalogRepository {
   }): Promise<CatalogMergeReview | null>;
   searchTitles(params: CatalogSearchParams): Promise<CatalogSearchPage>;
   getCatalogFacets?(): Promise<CatalogFacets>;
+  searchPeople?(params: PeopleSearchParams): Promise<PeopleSearchPage>;
+  getPersonDetailById?(personId: string): Promise<PersonDetail | null>;
+  updatePersonMetadata?(personId: string, input: UpdatePersonMetadataInput): Promise<void>;
   getTrendingTitles(params: { type?: TitleType; limit: number }): Promise<TitleSummary[]>;
   getTitleDetailById(titleId: string): Promise<TitleDetail | null>;
   getSeriesSeasons(titleId: string): Promise<{ seriesId: string; seasons: Season[] } | null>;

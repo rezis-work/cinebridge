@@ -39,6 +39,13 @@ export const TrendingCatalogQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
+export const SearchPeopleQuerySchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  department: z.string().trim().max(64).optional(),
+  page: z.coerce.number().int().min(1).max(500).default(1),
+  limit: z.coerce.number().int().min(1).max(60).default(24),
+});
+
 export const UpcomingEpisodesQuerySchema = z.object({
   from: z.string().date().optional(),
   days: z.coerce.number().int().min(1).max(90).default(14),
