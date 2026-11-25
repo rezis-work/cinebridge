@@ -1,8 +1,15 @@
 import "reflect-metadata";
-import "dotenv/config";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
 import { parseApiEnv } from "@cinebridge/config";
 import { createExpressApp } from "./app.js";
 import { createApiContainer } from "./container.js";
+
+const currentDir = dirname(fileURLToPath(import.meta.url));
+// Load local app .env first if present, then fall back to monorepo root .env
+dotenv.config();
+dotenv.config({ path: resolve(currentDir, "../../../.env") });
 
 async function main() {
   const env = parseApiEnv(process.env);

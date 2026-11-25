@@ -1,5 +1,7 @@
 import "reflect-metadata";
-import "dotenv/config";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
 import {
   TYPES,
   type DispatchOutboxEventsUseCase,
@@ -8,6 +10,10 @@ import {
 import { parseWorkerEnv } from "@cinebridge/config";
 import { createWorkerContainer } from "./container.js";
 import { createCatalogSyncWorker, createDomainEventsWorker } from "./queues.js";
+
+const currentDir = dirname(fileURLToPath(import.meta.url));
+dotenv.config();
+dotenv.config({ path: resolve(currentDir, "../../../.env") });
 
 async function main() {
   const env = parseWorkerEnv(process.env);
