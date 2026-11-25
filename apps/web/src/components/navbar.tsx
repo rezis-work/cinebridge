@@ -11,6 +11,7 @@ import {
   Code2,
   Compass,
   CreditCard,
+  Download,
   FolderHeart,
   Globe,
   LogOut,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { useAuth } from "./auth-provider";
+import { usePwaInstall } from "./pwa-provider";
 
 const PRIMARY_NAV = [
   { href: "/", labelKey: "nav.discover", icon: Compass },
@@ -99,6 +101,7 @@ function getInitials(displayName: string, username: string): string {
 export function Navbar() {
   const pathname = usePathname();
   const { account, country, setCountry, locale, setLocale, logout } = useAuth();
+  const { canInstall, promptInstall } = usePwaInstall();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<"explore" | "locale" | "account" | null>(null);
   const headerRef = useRef<HTMLElement>(null);
@@ -272,8 +275,19 @@ export function Navbar() {
           </div>
         </nav>
 
-        {/* Right Controls: Locale/Region Pill + User Avatar Menu */}
+        {/* Right Controls: Install PWA + Locale/Region Pill + User Avatar Menu */}
         <div className="flex items-center gap-2">
+          {canInstall && (
+            <button
+              type="button"
+              onClick={() => void promptInstall()}
+              className="hidden items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/25 md:inline-flex"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Install App
+            </button>
+          )}
+
           {/* Locale & Region Popover */}
           <div className="relative">
             <button
@@ -554,6 +568,20 @@ export function Navbar() {
                 )}
               </div>
             </div>
+
+            {canInstall && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  void promptInstall();
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/15 py-2.5 text-xs font-bold text-amber-200"
+              >
+                <Download className="h-4 w-4" />
+                Install CineBridge App
+              </button>
+            )}
 
             {account ? (
               <button
