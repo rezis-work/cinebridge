@@ -17,6 +17,7 @@ import {
   InMemoryCacheService,
   InMemoryCatalogRepository,
   InMemoryCollectionRepository,
+  InMemoryDeveloperRepository,
   InMemoryDiaryRepository,
   InMemoryDiscoveryRepository,
   InMemoryHealthChecker,
@@ -115,6 +116,7 @@ async function createDiaryHarness(maxUploadBytes = 10 * 1024 * 1024) {
     aiRepository: new InMemoryAIRepository(),
     billingRepository: new InMemoryBillingRepository(),
     partnerBookingRepository: new InMemoryPartnerBookingRepository(),
+    developerRepository: new InMemoryDeveloperRepository(catalogRepo),
     storageProvider: storage,
     storageConfig: {
       privateBucket: "cinebridge-private",

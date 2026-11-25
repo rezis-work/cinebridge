@@ -6,4 +6,5 @@ export * from "./diary.js";
 export * from "./social.js";
 export * from "./ai.js";
 export * from "./billing.js";
+export * from "./developer.js";
 export * from "./openapi.js";

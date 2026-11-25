@@ -11,3 +11,4 @@ export * from "./ai/upstash-vector.provider.js";
 export * from "./ai/openai.provider.js";
 export * from "./billing/stripe.provider.js";
 export * from "./partners/cinema-partner.provider.js";
+export * from "./developer/webhook-dispatcher.js";

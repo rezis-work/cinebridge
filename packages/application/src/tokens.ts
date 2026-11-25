@@ -11,6 +11,7 @@ export const TYPES = {
   CatalogRuntimeConfig: Symbol.for("CatalogRuntimeConfig"),
   StorageConfig: Symbol.for("StorageConfig"),
   AIConfig: Symbol.for("AIConfig"),
+  DeveloperConfig: Symbol.for("DeveloperConfig"),
   MediaProcessor: Symbol.for("MediaProcessor"),
   MalwareScanner: Symbol.for("MalwareScanner"),
 
@@ -29,6 +30,8 @@ export const TYPES = {
   AIRepository: Symbol.for("AIRepository"),
   BillingRepository: Symbol.for("BillingRepository"),
   PartnerBookingRepository: Symbol.for("PartnerBookingRepository"),
+  DeveloperRepository: Symbol.for("DeveloperRepository"),
+  DeveloperWebhookDispatcher: Symbol.for("DeveloperWebhookDispatcher"),
 
   // Provider capability symbols (multi-injected into registries)
   MovieMetadataProvider: Symbol.for("MovieMetadataProvider"),
@@ -86,4 +89,7 @@ export const TYPES = {
   BillingUseCase: Symbol.for("BillingUseCase"),
   CinemaPartnerUseCase: Symbol.for("CinemaPartnerUseCase"),
   CommercialReadinessUseCase: Symbol.for("CommercialReadinessUseCase"),
+
+  // Licensed Developer Platform Use Case
+  DeveloperPlatformUseCase: Symbol.for("DeveloperPlatformUseCase"),
 } as const;

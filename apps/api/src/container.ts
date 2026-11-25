@@ -11,6 +11,7 @@ import {
   CinemaPartnerUseCase,
   CollectionUseCase,
   CommercialReadinessUseCase,
+  DeveloperPlatformUseCase,
   DiscoveryEnrichmentUseCase,
   GetAdminStatusUseCase,
   GetCurrentUserUseCase,
@@ -42,6 +43,9 @@ import {
   type CinemaProvider,
   type Clock,
   type CollectionRepository,
+  type DeveloperConfig,
+  type DeveloperRepository,
+  type DeveloperWebhookDispatcher,
   type DiaryRepository,
   type DiscoveryRepository,
   type HealthChecker,
@@ -73,6 +77,7 @@ import {
   PrismaBillingRepository,
   PrismaCatalogRepository,
   PrismaCollectionRepository,
+  PrismaDeveloperRepository,
   PrismaDiaryRepository,
   PrismaDiscoveryRepository,
   PrismaHealthChecker,
@@ -86,6 +91,7 @@ import {
 } from "@cinebridge/db";
 import {
   AuthorizedCinemaPartnerProvider,
+  HttpDeveloperWebhookDispatcher,
   InMemoryVectorStoreProvider,
   OpenAIProvider,
   RedisCacheService,
@@ -128,6 +134,9 @@ export interface ApiContainerOverrides {
   partnerBookingRepository?: PartnerBookingRepository;
   paymentProvider?: PaymentProvider;
   cinemaProvider?: CinemaProvider;
+  developerRepository?: DeveloperRepository;
+  developerWebhookDispatcher?: DeveloperWebhookDispatcher;
+  developerConfig?: DeveloperConfig;
   cacheService?: CacheService;
   storageProvider?: StorageProvider;
   storageConfig?: StorageConfig;
@@ -179,11 +188,18 @@ export function createApiContainer(
     dailyTokenLimit: env.AI_DAILY_TOKEN_LIMIT,
     vectorNamespace: env.UPSTASH_VECTOR_NAMESPACE,
   };
+  const developerConfig: DeveloperConfig = overrides.developerConfig ?? {
+    apiKeyPepper: env.SESSION_TOKEN_PEPPER,
+    defaultMonthlyQuota: 1000,
+    defaultRateLimitPerMinute: 60,
+    webhookMaxRetries: 2,
+  };
 
   container.bind<AuthConfig>(TYPES.AuthConfig).toConstantValue(authConfig);
   container.bind<CatalogRuntimeConfig>(TYPES.CatalogRuntimeConfig).toConstantValue(catalogConfig);
   container.bind<StorageConfig>(TYPES.StorageConfig).toConstantValue(storageConfig);
   container.bind<AIConfig>(TYPES.AIConfig).toConstantValue(aiConfig);
+  container.bind<DeveloperConfig>(TYPES.DeveloperConfig).toConstantValue(developerConfig);
   container.bind<Clock>(TYPES.Clock).toConstantValue(overrides.clock ?? new SystemClock());
   container
     .bind<Logger>(TYPES.Logger)
@@ -211,6 +227,7 @@ export function createApiContainer(
   const usingCustomBillingRepos = Boolean(
     overrides.billingRepository && overrides.partnerBookingRepository,
   );
+  const usingCustomDeveloperRepo = Boolean(overrides.developerRepository);
 
   let prisma: PrismaClient | null = null;
   if (
@@ -221,7 +238,8 @@ export function createApiContainer(
     !usingCustomDiscoveryRepo ||
     !usingCustomSocialRepo ||
     !usingCustomAIRepo ||
-    !usingCustomBillingRepos
+    !usingCustomBillingRepos ||
+    !usingCustomDeveloperRepo
   ) {
     prisma = overrides.prisma ?? createPrismaClient(env.DATABASE_URL);
     container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
@@ -313,6 +331,14 @@ export function createApiContainer(
     container
       .bind<PartnerBookingRepository>(TYPES.PartnerBookingRepository)
       .to(PrismaPartnerBookingRepository);
+  }
+
+  if (usingCustomDeveloperRepo) {
+    container
+      .bind<DeveloperRepository>(TYPES.DeveloperRepository)
+      .toConstantValue(overrides.developerRepository!);
+  } else {
+    container.bind<DeveloperRepository>(TYPES.DeveloperRepository).to(PrismaDeveloperRepository);
   }
 
   container
@@ -487,6 +513,14 @@ export function createApiContainer(
   container
     .bind<CommercialReadinessUseCase>(TYPES.CommercialReadinessUseCase)
     .to(CommercialReadinessUseCase);
+
+  // Licensed Developer Platform
+  container
+    .bind<DeveloperWebhookDispatcher>(TYPES.DeveloperWebhookDispatcher)
+    .toConstantValue(overrides.developerWebhookDispatcher ?? new HttpDeveloperWebhookDispatcher());
+  container
+    .bind<DeveloperPlatformUseCase>(TYPES.DeveloperPlatformUseCase)
+    .to(DeveloperPlatformUseCase);
 
   return { container, prisma, redis, pino: pinoInstance };
 }

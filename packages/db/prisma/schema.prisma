@@ -80,6 +80,7 @@ model User {
   subscription   Subscription?
   entitlements   Entitlement[]
   partnerBookings PartnerBooking[]
+  developerAccount DeveloperAccount?
 
   @@index([role])
   @@index([deletedAt])
@@ -1443,4 +1444,120 @@ model PartnerBooking {
   @@index([userId, createdAt(sort: Desc)])
   @@index([status])
   @@map("partner_bookings")
+}
+
+// ============================================================
+// Phase 9: Licensed Developer Platform, API Keys & Webhooks
+// ============================================================
+
+enum DeveloperTier {
+  FREE_SANDBOX
+  DEVELOPER
+  ENTERPRISE
+}
+
+enum DeveloperAccountStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+  DLQ
+}
+
+model DeveloperAccount {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  userId             String                 @unique @map("user_id") @db.Uuid
+  organizationName   String                 @map("organization_name") @db.VarChar(120)
+  websiteUrl         String?                @map("website_url") @db.VarChar(512)
+  tier               DeveloperTier          @default(FREE_SANDBOX)
+  status             DeveloperAccountStatus @default(ACTIVE)
+  monthlyQuota       Int                    @default(1000) @map("monthly_quota")
+  rateLimitPerMinute Int                    @default(60) @map("rate_limit_per_minute")
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user             User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  apiKeys          ApiKey[]
+  usageRecords     ApiUsage[]
+  webhookEndpoints DeveloperWebhookEndpoint[]
+
+  @@map("developer_accounts")
+}
+
+model ApiKey {
+  id                 String    @id @default(uuid()) @db.Uuid
+  developerAccountId String    @map("developer_account_id") @db.Uuid
+  name               String    @db.VarChar(80)
+  keyPrefix          String    @map("key_prefix") @db.VarChar(24)
+  keyHash            String    @unique @map("key_hash") @db.VarChar(128)
+  scopes             String[]  @default([])
+  lastUsedAt         DateTime? @map("last_used_at") @db.Timestamptz(6)
+  expiresAt          DateTime? @map("expires_at") @db.Timestamptz(6)
+  revokedAt          DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  developerAccount DeveloperAccount @relation(fields: [developerAccountId], references: [id], onDelete: Cascade)
+  usageRecords     ApiUsage[]
+
+  @@index([developerAccountId])
+  @@map("api_keys")
+}
+
+model ApiUsage {
+  id                 String   @id @default(uuid()) @db.Uuid
+  developerAccountId String   @map("developer_account_id") @db.Uuid
+  apiKeyId           String?  @map("api_key_id") @db.Uuid
+  monthKey           String   @map("month_key") @db.VarChar(7)
+  endpoint           String   @db.VarChar(120)
+  requestCount       Int      @default(0) @map("request_count")
+  errorCount         Int      @default(0) @map("error_count")
+  lastRequestAt      DateTime @default(now()) @map("last_request_at") @db.Timestamptz(6)
+
+  developerAccount DeveloperAccount @relation(fields: [developerAccountId], references: [id], onDelete: Cascade)
+  apiKey           ApiKey?          @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+
+  @@unique([developerAccountId, monthKey, endpoint])
+  @@index([developerAccountId, monthKey])
+  @@map("api_usage")
+}
+
+model DeveloperWebhookEndpoint {
+  id                 String    @id @default(uuid()) @db.Uuid
+  developerAccountId String    @map("developer_account_id") @db.Uuid
+  url                String    @db.VarChar(1024)
+  events             String[]  @default([])
+  signingSecret      String    @map("signing_secret") @db.VarChar(128)
+  isActive           Boolean   @default(true) @map("is_active")
+  failureCount       Int       @default(0) @map("failure_count")
+  lastDeliveredAt    DateTime? @map("last_delivered_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  developerAccount DeveloperAccount           @relation(fields: [developerAccountId], references: [id], onDelete: Cascade)
+  deliveries       DeveloperWebhookDelivery[]
+
+  @@index([developerAccountId])
+  @@map("developer_webhook_endpoints")
+}
+
+model DeveloperWebhookDelivery {
+  id              String                @id @default(uuid()) @db.Uuid
+  endpointId      String                @map("endpoint_id") @db.Uuid
+  eventId         String                @map("event_id") @db.VarChar(128)
+  eventType       String                @map("event_type") @db.VarChar(120)
+  payloadHash     String                @map("payload_hash") @db.VarChar(64)
+  signatureHeader String                @map("signature_header") @db.VarChar(256)
+  status          WebhookDeliveryStatus @default(PENDING)
+  attempts        Int                   @default(1)
+  httpStatus      Int?                  @map("http_status")
+  lastError       String?               @map("last_error") @db.Text
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  endpoint DeveloperWebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@index([endpointId, createdAt(sort: Desc)])
+  @@map("developer_webhook_deliveries")
 }
