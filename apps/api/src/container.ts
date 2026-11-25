@@ -5,9 +5,12 @@ import {
   AdminCatalogOpsUseCase,
   AIMovieCompanionUseCase,
   AuthenticateSessionUseCase,
+  BillingUseCase,
   CatalogProviderRegistry,
   CinemaDiaryUseCase,
+  CinemaPartnerUseCase,
   CollectionUseCase,
+  CommercialReadinessUseCase,
   DiscoveryEnrichmentUseCase,
   GetAdminStatusUseCase,
   GetCurrentUserUseCase,
@@ -32,9 +35,11 @@ import {
   type AuthConfig,
   type AuditEventRepository,
   type AvailabilityProvider,
+  type BillingRepository,
   type CacheService,
   type CatalogRepository,
   type CatalogRuntimeConfig,
+  type CinemaProvider,
   type Clock,
   type CollectionRepository,
   type DiaryRepository,
@@ -44,7 +49,9 @@ import {
   type MalwareScanner,
   type MediaProcessor,
   type MovieMetadataProvider,
+  type PartnerBookingRepository,
   type PasswordHasher,
+  type PaymentProvider,
   type PersonalLibraryRepository,
   type ProviderOpsRepository,
   type SessionRepository,
@@ -63,11 +70,13 @@ import {
   DB_TYPES,
   PrismaAIRepository,
   PrismaAuditEventRepository,
+  PrismaBillingRepository,
   PrismaCatalogRepository,
   PrismaCollectionRepository,
   PrismaDiaryRepository,
   PrismaDiscoveryRepository,
   PrismaHealthChecker,
+  PrismaPartnerBookingRepository,
   PrismaPersonalLibraryRepository,
   PrismaProviderOpsRepository,
   PrismaSessionRepository,
@@ -76,12 +85,14 @@ import {
   type PrismaClient,
 } from "@cinebridge/db";
 import {
+  AuthorizedCinemaPartnerProvider,
   InMemoryVectorStoreProvider,
   OpenAIProvider,
   RedisCacheService,
   S3StorageProvider,
   SharpMediaProcessor,
   SignatureMalwareScanner,
+  StripePaymentProvider,
   TmdbMovieMetadataProvider,
   TvMazeProvider,
   UpstashVectorStoreProvider,
@@ -113,6 +124,10 @@ export interface ApiContainerOverrides {
   aiProvider?: AIProvider;
   vectorStoreProvider?: VectorStoreProvider;
   aiConfig?: AIConfig;
+  billingRepository?: BillingRepository;
+  partnerBookingRepository?: PartnerBookingRepository;
+  paymentProvider?: PaymentProvider;
+  cinemaProvider?: CinemaProvider;
   cacheService?: CacheService;
   storageProvider?: StorageProvider;
   storageConfig?: StorageConfig;
@@ -193,6 +208,9 @@ export function createApiContainer(
   const usingCustomDiscoveryRepo = Boolean(overrides.discoveryRepository);
   const usingCustomSocialRepo = Boolean(overrides.socialRepository);
   const usingCustomAIRepo = Boolean(overrides.aiRepository);
+  const usingCustomBillingRepos = Boolean(
+    overrides.billingRepository && overrides.partnerBookingRepository,
+  );
 
   let prisma: PrismaClient | null = null;
   if (
@@ -202,7 +220,8 @@ export function createApiContainer(
     !usingCustomDiaryRepo ||
     !usingCustomDiscoveryRepo ||
     !usingCustomSocialRepo ||
-    !usingCustomAIRepo
+    !usingCustomAIRepo ||
+    !usingCustomBillingRepos
   ) {
     prisma = overrides.prisma ?? createPrismaClient(env.DATABASE_URL);
     container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
@@ -282,6 +301,20 @@ export function createApiContainer(
     container.bind<AIRepository>(TYPES.AIRepository).to(PrismaAIRepository);
   }
 
+  if (usingCustomBillingRepos) {
+    container
+      .bind<BillingRepository>(TYPES.BillingRepository)
+      .toConstantValue(overrides.billingRepository!);
+    container
+      .bind<PartnerBookingRepository>(TYPES.PartnerBookingRepository)
+      .toConstantValue(overrides.partnerBookingRepository!);
+  } else {
+    container.bind<BillingRepository>(TYPES.BillingRepository).to(PrismaBillingRepository);
+    container
+      .bind<PartnerBookingRepository>(TYPES.PartnerBookingRepository)
+      .to(PrismaPartnerBookingRepository);
+  }
+
   container
     .bind<HealthChecker>(TYPES.HealthChecker)
     .toConstantValue(
@@ -324,7 +357,7 @@ export function createApiContainer(
     new TmdbMovieMetadataProvider({
       apiKey: env.TMDB_API_KEY,
       baseUrl: env.TMDB_API_BASE_URL,
-      commercialAllowed: false,
+      commercialAllowed: env.TMDB_COMMERCIAL_LICENSED,
     }),
   ];
   for (const provider of movieProviders) {
@@ -334,7 +367,7 @@ export function createApiContainer(
   const tvProviders = overrides.tvProviders ?? [
     new TvMazeProvider({
       baseUrl: env.TVMAZE_API_BASE_URL,
-      commercialAllowed: false,
+      commercialAllowed: env.TVMAZE_COMMERCIAL_LICENSED,
     }),
   ];
   for (const provider of tvProviders) {
@@ -345,7 +378,7 @@ export function createApiContainer(
     new WatchmodeAvailabilityProvider({
       apiKey: env.WATCHMODE_API_KEY,
       baseUrl: env.WATCHMODE_API_BASE_URL,
-      commercialAllowed: false,
+      commercialAllowed: env.WATCHMODE_COMMERCIAL_LICENSED,
     }),
   ];
   for (const provider of availabilityProviders) {
@@ -434,6 +467,26 @@ export function createApiContainer(
   container
     .bind<AIMovieCompanionUseCase>(TYPES.AIMovieCompanionUseCase)
     .to(AIMovieCompanionUseCase);
+
+  // Billing, Entitlements, Partnerships & Commercial Rights Gate
+  container.bind<PaymentProvider>(TYPES.PaymentProvider).toConstantValue(
+    overrides.paymentProvider ??
+      new StripePaymentProvider({
+        secretKey: env.STRIPE_SECRET_KEY,
+        webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+      }),
+  );
+  container.bind<CinemaProvider>(TYPES.CinemaProvider).toConstantValue(
+    overrides.cinemaProvider ??
+      new AuthorizedCinemaPartnerProvider({
+        webhookSecret: env.PARTNER_WEBHOOK_SECRET,
+      }),
+  );
+  container.bind<BillingUseCase>(TYPES.BillingUseCase).to(BillingUseCase);
+  container.bind<CinemaPartnerUseCase>(TYPES.CinemaPartnerUseCase).to(CinemaPartnerUseCase);
+  container
+    .bind<CommercialReadinessUseCase>(TYPES.CommercialReadinessUseCase)
+    .to(CommercialReadinessUseCase);
 
   return { container, prisma, redis, pino: pinoInstance };
 }

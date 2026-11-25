@@ -8,6 +8,7 @@ import {
   Calendar,
   Clapperboard,
   Compass,
+  CreditCard,
   FolderHeart,
   LogOut,
   Menu,
@@ -27,6 +28,7 @@ const NAV_ITEMS = [
   { href: "/collections", label: "Collections", icon: FolderHeart },
   { href: "/library", label: "Library", icon: Bookmark },
   { href: "/calendar", label: "Calendar", icon: Calendar },
+  { href: "/billing", label: "Plans", icon: CreditCard },
 ];
 
 export function Navbar() {

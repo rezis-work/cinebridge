@@ -27,6 +27,8 @@ export const TYPES = {
   DiscoveryRepository: Symbol.for("DiscoveryRepository"),
   SocialRepository: Symbol.for("SocialRepository"),
   AIRepository: Symbol.for("AIRepository"),
+  BillingRepository: Symbol.for("BillingRepository"),
+  PartnerBookingRepository: Symbol.for("PartnerBookingRepository"),
 
   // Provider capability symbols (multi-injected into registries)
   MovieMetadataProvider: Symbol.for("MovieMetadataProvider"),
@@ -79,4 +81,9 @@ export const TYPES = {
 
   // AI Movie Companion Use Case
   AIMovieCompanionUseCase: Symbol.for("AIMovieCompanionUseCase"),
+
+  // Billing, Entitlements, Partnerships & Commercial Rights Gate Use Cases
+  BillingUseCase: Symbol.for("BillingUseCase"),
+  CinemaPartnerUseCase: Symbol.for("CinemaPartnerUseCase"),
+  CommercialReadinessUseCase: Symbol.for("CommercialReadinessUseCase"),
 } as const;

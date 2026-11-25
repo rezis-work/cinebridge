@@ -11,8 +11,11 @@ import {
   type AdminCatalogOpsUseCase,
   type AIMovieCompanionUseCase,
   type AuthenticateSessionUseCase,
+  type BillingUseCase,
   type CinemaDiaryUseCase,
+  type CinemaPartnerUseCase,
   type CollectionUseCase,
+  type CommercialReadinessUseCase,
   type DiscoveryEnrichmentUseCase,
   type GetAdminStatusUseCase,
   type GetCurrentUserUseCase,
@@ -44,6 +47,7 @@ import { createDiaryRouter } from "./routes/diary.router.js";
 import { createLibraryRouter } from "./routes/library.router.js";
 import { createSocialRouter } from "./routes/social.router.js";
 import { createAIRouter } from "./routes/ai.router.js";
+import { createBillingPartnersRouter } from "./routes/billing.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -73,7 +77,14 @@ export function createExpressApp(
 
   // Higher JSON payload limit strictly for base64 image uploads; all other routes capped at 256kb
   app.use("/v1/cinema-visits/:id/media", express.json({ limit: "16mb" }));
-  app.use(express.json({ limit: "256kb" }));
+  app.use(
+    express.json({
+      limit: "256kb",
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString("utf8");
+      },
+    }),
+  );
   app.use(cookieParser());
 
   // Basic rate limiter (Phase 2+ swaps to Redis store for multi-instance deployment)
@@ -168,6 +179,17 @@ export function createExpressApp(
     createAIRouter({
       requireAuth,
       aiUseCase: container.get<AIMovieCompanionUseCase>(TYPES.AIMovieCompanionUseCase),
+    }),
+  );
+
+  app.use(
+    createBillingPartnersRouter({
+      requireAuth,
+      billingUseCase: container.get<BillingUseCase>(TYPES.BillingUseCase),
+      cinemaPartnerUseCase: container.get<CinemaPartnerUseCase>(TYPES.CinemaPartnerUseCase),
+      commercialReadinessUseCase: container.get<CommercialReadinessUseCase>(
+        TYPES.CommercialReadinessUseCase,
+      ),
     }),
   );
 

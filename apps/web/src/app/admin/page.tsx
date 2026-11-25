@@ -49,11 +49,24 @@ interface ModerationReportDto {
   createdAt: string;
 }
 
+interface CommercialReadinessDto {
+  commercialModeActive: boolean;
+  readyForCommercialLaunch: boolean;
+  blockedProviderIds: string[];
+  providers: Array<{
+    providerId: string;
+    displayName: string;
+    licensePolicy: string;
+    commercialAllowed: boolean;
+  }>;
+}
+
 export default function AdminPage() {
   const { account, loading: authLoading } = useAuth();
   const [overview, setOverview] = useState<ProviderOverviewDto | null>(null);
   const [reviews, setReviews] = useState<MergeReviewDto[]>([]);
   const [reports, setReports] = useState<ModerationReportDto[]>([]);
+  const [readiness, setReadiness] = useState<CommercialReadinessDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
 
@@ -70,12 +83,14 @@ export default function AdminPage() {
       setReports(modQueue.items);
 
       if (isAdmin) {
-        const [ov, rev] = await Promise.all([
+        const [ov, rev, ready] = await Promise.all([
           apiRequest<ProviderOverviewDto>("/v1/admin/providers"),
           apiRequest<{ items: MergeReviewDto[] }>("/v1/admin/merge-reviews"),
+          apiRequest<CommercialReadinessDto>("/v1/admin/commercial-readiness"),
         ]);
         setOverview(ov);
         setReviews(rev.items);
+        setReadiness(ready);
       }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to load admin console");
@@ -272,6 +287,24 @@ export default function AdminPage() {
           </ul>
         )}
       </section>
+
+      {isAdmin && readiness && (
+        <section className="rounded-2xl border border-slate-800 bg-[#111521] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-white">Commercial Rights Gate Readiness</h2>
+            <Badge variant={readiness.readyForCommercialLaunch ? "emerald" : "rose"}>
+              {readiness.readyForCommercialLaunch
+                ? "Commercial Launch Cleared"
+                : `Blocked (${readiness.blockedProviderIds.length} unlicensed provider(s))`}
+            </Badge>
+          </div>
+          <p className="mt-1 text-xs text-slate-400">
+            COMMERCIAL_MODE is currently {readiness.commercialModeActive ? "ENABLED" : "DISABLED"}.
+            {readiness.blockedProviderIds.length > 0 &&
+              ` Sign commercial agreements before enabling: ${readiness.blockedProviderIds.join(", ")}.`}
+          </p>
+        </section>
+      )}
 
       {isAdmin && overview && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

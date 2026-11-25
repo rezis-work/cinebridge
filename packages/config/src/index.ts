@@ -36,6 +36,12 @@ export const BaseEnvSchema = z.object({
   UPSTASH_VECTOR_NAMESPACE: z.string().default("catalog-titles"),
   AI_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(1).max(10000).default(50),
   AI_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(1000).max(5000000).default(100000),
+  STRIPE_SECRET_KEY: z.string().optional(),
+  STRIPE_WEBHOOK_SECRET: z.string().default("whsec_cinebridge_dev_secret_key_32chars"),
+  PARTNER_WEBHOOK_SECRET: z.string().default("whsec_cinebridge_partner_dev_secret_32"),
+  TMDB_COMMERCIAL_LICENSED: booleanFromString.default(false),
+  TVMAZE_COMMERCIAL_LICENSED: booleanFromString.default(false),
+  WATCHMODE_COMMERCIAL_LICENSED: booleanFromString.default(false),
 });
 
 export const ApiEnvSchema = BaseEnvSchema.extend({

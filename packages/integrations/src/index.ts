@@ -9,3 +9,5 @@ export * from "./media.js";
 export * from "./s3-storage.provider.js";
 export * from "./ai/upstash-vector.provider.js";
 export * from "./ai/openai.provider.js";
+export * from "./billing/stripe.provider.js";
+export * from "./partners/cinema-partner.provider.js";

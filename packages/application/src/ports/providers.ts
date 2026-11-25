@@ -173,10 +173,6 @@ export interface TrailerProvider extends ProviderDescriptor {
   }): Promise<NormalizedTrailerInput[]>;
 }
 
-export interface CinemaProvider extends ProviderDescriptor {
-  getShowtimes(cinemaExternalId: string, dateIso: string): Promise<unknown[]>;
-}
-
 export interface StorageProvider {
   readonly providerId: string;
   ensureBucket?(bucket: string): Promise<void>;
@@ -200,10 +196,6 @@ export interface StorageProvider {
     expiresInSeconds: number;
   }): Promise<string>;
   deleteObject(bucket: string, key: string): Promise<void>;
-}
-
-export interface PaymentProvider extends ProviderDescriptor {
-  createCheckoutSession(params: { userId: string; planCode: string }): Promise<{ url: string }>;
 }
 
 export interface NotificationProvider extends ProviderDescriptor {

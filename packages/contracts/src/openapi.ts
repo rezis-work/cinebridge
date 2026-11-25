@@ -566,6 +566,78 @@ export function buildOpenApiDocument(version = "0.1.0") {
           responses: { "200": { description: "Annual recap and quiz" } },
         },
       },
+      "/billing/plans": {
+        get: {
+          tags: ["Billing & Entitlements"],
+          summary: "List consumer, developer, and business subscription tiers and entitlement limits",
+          responses: { "200": { description: "Plan catalog" } },
+        },
+      },
+      "/billing/me": {
+        get: {
+          tags: ["Billing & Entitlements"],
+          summary: "Get authenticated user's active subscription and materialized entitlements",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Subscription and entitlements" } },
+        },
+      },
+      "/billing/checkout": {
+        post: {
+          tags: ["Billing & Entitlements"],
+          summary: "Create a signed PaymentProvider checkout session",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Checkout session URL" } },
+        },
+      },
+      "/billing/webhooks/stripe": {
+        post: {
+          tags: ["Billing & Entitlements"],
+          summary: "Verified, idempotent Stripe billing webhook endpoint",
+          responses: {
+            "200": { description: "Webhook processed or deduplicated" },
+            "401": { description: "Invalid webhook signature" },
+          },
+        },
+      },
+      "/partners/cinemas/{cinemaId}/showtimes": {
+        get: {
+          tags: ["Cinema Partners"],
+          summary: "List authorized partner showtimes and referral links for a cinema venue",
+          responses: { "200": { description: "Authorized showtimes" } },
+        },
+      },
+      "/partners/bookings": {
+        get: {
+          tags: ["Cinema Partners"],
+          summary: "List the authenticated user's partner bookings",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Partner bookings list" } },
+        },
+        post: {
+          tags: ["Cinema Partners"],
+          summary: "Initiate an authorized cinema partner booking referral (never marked confirmed before partner webhook)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Initiated partner booking" } },
+        },
+      },
+      "/partners/webhooks/{provider}": {
+        post: {
+          tags: ["Cinema Partners"],
+          summary: "Authenticated, idempotent cinema partner booking confirmation webhook",
+          responses: {
+            "200": { description: "Booking state updated" },
+            "401": { description: "Invalid partner webhook signature" },
+          },
+        },
+      },
+      "/admin/commercial-readiness": {
+        get: {
+          tags: ["Admin"],
+          summary: "Evaluate Commercial Rights Gate clearance across all external catalog providers",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Commercial readiness report" } },
+        },
+      },
     },
   };
 }

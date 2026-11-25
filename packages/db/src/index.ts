@@ -7,3 +7,4 @@ export * from "./repositories/diary.repositories.js";
 export * from "./repositories/discovery.repositories.js";
 export * from "./repositories/social.repositories.js";
 export * from "./repositories/ai.repositories.js";
+export * from "./repositories/billing.repositories.js";

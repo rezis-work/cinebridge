@@ -77,6 +77,9 @@ model User {
   aiConversations AIConversation[]
   recommendations Recommendation[]
   aiUsageDaily   AIUsageDaily[]
+  subscription   Subscription?
+  entitlements   Entitlement[]
+  partnerBookings PartnerBooking[]
 
   @@index([role])
   @@index([deletedAt])
@@ -289,6 +292,7 @@ model Title {
   reviews             Review[]
   posts               Post[]
   recommendations     Recommendation[]
+  partnerBookings     PartnerBooking[]
 
   @@index([type, isTombstoned, popularityScore(sort: Desc)])
   @@index([releaseYear])
@@ -780,6 +784,7 @@ model Cinema {
   auditoriums Auditorium[]
   screenings  Screening[]
   visits      CinemaVisit[]
+  partnerBookings PartnerBooking[]
 
   @@index([countryCode, city])
   @@index([name])
@@ -1329,4 +1334,113 @@ model AIUsageDaily {
 
   @@unique([userId, dateKey])
   @@map("ai_usage_daily")
+}
+
+// ============================================================
+// Phase 8: Partnerships, Billing, Entitlements & Rights Gate
+// ============================================================
+
+enum PlanTier {
+  FREE
+  PREMIUM
+  DEVELOPER
+  BUSINESS
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIALING
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+}
+
+enum EntitlementSource {
+  PLAN
+  OVERRIDE
+}
+
+enum PartnerBookingStatus {
+  INITIATED
+  REDIRECTED
+  PENDING_PARTNER
+  CONFIRMED
+  FAILED
+  CANCELED
+  EXPIRED
+}
+
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  userId                 String             @unique @map("user_id") @db.Uuid
+  tier                   PlanTier           @default(FREE)
+  status                 SubscriptionStatus @default(ACTIVE)
+  provider               String             @default("internal") @db.VarChar(64)
+  externalCustomerId     String?            @map("external_customer_id") @db.VarChar(128)
+  externalSubscriptionId String?            @unique @map("external_subscription_id") @db.VarChar(128)
+  currentPeriodStart     DateTime           @default(now()) @map("current_period_start") @db.Timestamptz(6)
+  currentPeriodEnd       DateTime?          @map("current_period_end") @db.Timestamptz(6)
+  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
+  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tier, status])
+  @@map("subscriptions")
+}
+
+model Entitlement {
+  id         String            @id @default(uuid()) @db.Uuid
+  userId     String            @map("user_id") @db.Uuid
+  key        String            @db.VarChar(64)
+  enabled    Boolean           @default(false)
+  limitValue Int?              @map("limit_value")
+  source     EntitlementSource @default(PLAN)
+  expiresAt  DateTime?         @map("expires_at") @db.Timestamptz(6)
+  updatedAt  DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@map("entitlements")
+}
+
+model BillingWebhookEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  provider        String   @db.VarChar(64)
+  externalEventId String   @map("external_event_id") @db.VarChar(128)
+  eventType       String   @map("event_type") @db.VarChar(120)
+  payloadHash     String   @map("payload_hash") @db.VarChar(64)
+  processedAt     DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  @@unique([provider, externalEventId])
+  @@map("billing_webhook_events")
+}
+
+model PartnerBooking {
+  id                 String               @id @default(uuid()) @db.Uuid
+  userId             String               @map("user_id") @db.Uuid
+  cinemaId           String               @map("cinema_id") @db.Uuid
+  titleId            String?              @map("title_id") @db.Uuid
+  partnerProvider    String               @map("partner_provider") @db.VarChar(64)
+  partnerShowtimeId  String               @map("partner_showtime_id") @db.VarChar(128)
+  partnerReference   String?              @map("partner_reference") @db.VarChar(128)
+  referralUrl        String               @map("referral_url") @db.VarChar(1024)
+  seatSummary        String?              @map("seat_summary") @db.VarChar(120)
+  ticketCount        Int                  @default(1) @map("ticket_count")
+  totalPriceMinor    Int?                 @map("total_price_minor")
+  currencyCode       String               @default("GEL") @map("currency_code") @db.VarChar(3)
+  status             PartnerBookingStatus @default(REDIRECTED)
+  partnerConfirmedAt DateTime?            @map("partner_confirmed_at") @db.Timestamptz(6)
+  linkedVisitId      String?              @map("linked_visit_id") @db.Uuid
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cinema Cinema @relation(fields: [cinemaId], references: [id], onDelete: Cascade)
+  title  Title? @relation(fields: [titleId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("partner_bookings")
 }
