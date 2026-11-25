@@ -8,3 +8,5 @@ export * from "./library-policies.js";
 export * from "./diary.js";
 export * from "./diary-policies.js";
 export * from "./discovery.js";
+export * from "./social.js";
+export * from "./social-policies.js";

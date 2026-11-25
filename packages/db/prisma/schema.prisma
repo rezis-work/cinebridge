@@ -63,6 +63,17 @@ model User {
   visitMedia     VisitMedia[]
   sentVisitInvites VisitInvite[] @relation("VisitInviter")
   receivedVisitInvites VisitInvite[] @relation("VisitInvitee")
+  followers      Follow[] @relation("UserFollowers")
+  following      Follow[] @relation("UserFollowing")
+  mutesInitiated UserMute[] @relation("UserMuter")
+  mutesReceived  UserMute[] @relation("UserMuted")
+  reviews        Review[]
+  posts          Post[]
+  comments       Comment[]
+  reactions      Reaction[]
+  reportsFiled   Report[] @relation("ReportReporter")
+  moderationActions ModerationAction[] @relation("ModerationActor")
+  notifications  Notification[] @relation("NotificationRecipient")
 
   @@index([role])
   @@index([deletedAt])
@@ -270,6 +281,8 @@ model Title {
   cinemaVisits        CinemaVisit[]
   availabilityOffers  AvailabilityOffer[]
   trailers            TitleTrailer[]
+  reviews             Review[]
+  posts               Post[]
 
   @@index([type, isTombstoned, popularityScore(sort: Desc)])
   @@index([releaseYear])
@@ -974,4 +987,233 @@ model TitleTrailer {
   @@unique([provider, externalVideoId])
   @@index([titleId])
   @@map("title_trailers")
+}
+
+// ============================================================
+// Phase 6: Social Network, Reviews, Notifications & Moderation
+// ============================================================
+
+enum PostKind {
+  REVIEW
+  RECOMMENDATION
+  COLLECTION
+  VISIT_CARD
+  POLL
+  QUESTION
+}
+
+enum ReactionTargetType {
+  POST
+  REVIEW
+  COMMENT
+}
+
+enum ReactionKind {
+  LIKE
+  HELPFUL
+  BOOKMARK
+}
+
+enum ReportTargetType {
+  POST
+  REVIEW
+  COMMENT
+  COLLECTION
+  USER
+}
+
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  UNMARKED_SPOILER
+  COPYRIGHT
+  INAPPROPRIATE
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED_REMOVED
+  RESOLVED_DISMISSED
+  APPEALED
+}
+
+enum ModerationActionKind {
+  REMOVE_CONTENT
+  DISMISS_REPORT
+  WARN_USER
+  SUSPEND_USER
+  RESTORE_CONTENT
+}
+
+enum NotificationKind {
+  NEW_FOLLOWER
+  POST_COMMENT
+  POST_LIKE
+  REVIEW_HELPFUL
+  VISIT_INVITE
+  COLLECTION_INVITE
+  MODERATION_UPDATE
+}
+
+model Follow {
+  id          String   @id @default(uuid()) @db.Uuid
+  followerId  String   @map("follower_id") @db.Uuid
+  followingId String   @map("following_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  follower  User @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followingId])
+  @@map("follows")
+}
+
+model UserMute {
+  id        String   @id @default(uuid()) @db.Uuid
+  muterId   String   @map("muter_id") @db.Uuid
+  mutedId   String   @map("muted_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  muter User @relation("UserMuter", fields: [muterId], references: [id], onDelete: Cascade)
+  muted User @relation("UserMuted", fields: [mutedId], references: [id], onDelete: Cascade)
+
+  @@unique([muterId, mutedId])
+  @@index([muterId])
+  @@map("user_mutes")
+}
+
+model Review {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  titleId          String   @map("title_id") @db.Uuid
+  visitId          String?  @map("visit_id") @db.Uuid
+  body             String   @db.Text
+  containsSpoilers Boolean  @default(false) @map("contains_spoilers")
+  screeningContext String?  @map("screening_context") @db.VarChar(80)
+  helpfulCount     Int      @default(0) @map("helpful_count")
+  isRemoved        Boolean  @default(false) @map("is_removed")
+  removedReason    String?  @map("removed_reason") @db.Text
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title Title @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, titleId])
+  @@index([titleId, isRemoved, createdAt(sort: Desc)])
+  @@index([titleId, isRemoved, helpfulCount(sort: Desc)])
+  @@map("reviews")
+}
+
+model Post {
+  id               String   @id @default(uuid()) @db.Uuid
+  authorId         String   @map("author_id") @db.Uuid
+  kind             PostKind
+  titleId          String?  @map("title_id") @db.Uuid
+  collectionId     String?  @map("collection_id") @db.Uuid
+  visitId          String?  @map("visit_id") @db.Uuid
+  reviewId         String?  @map("review_id") @db.Uuid
+  body             String   @db.Text
+  containsSpoilers Boolean  @default(false) @map("contains_spoilers")
+  pollOptions      Json?    @map("poll_options")
+  isRemoved        Boolean  @default(false) @map("is_removed")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  author   User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  title    Title?    @relation(fields: [titleId], references: [id], onDelete: SetNull)
+  comments Comment[]
+
+  @@index([isRemoved, createdAt(sort: Desc)])
+  @@index([authorId, isRemoved, createdAt(sort: Desc)])
+  @@map("posts")
+}
+
+model Comment {
+  id               String   @id @default(uuid()) @db.Uuid
+  postId           String   @map("post_id") @db.Uuid
+  authorId         String   @map("author_id") @db.Uuid
+  parentCommentId  String?  @map("parent_comment_id") @db.Uuid
+  body             String   @db.Text
+  containsSpoilers Boolean  @default(false) @map("contains_spoilers")
+  isRemoved        Boolean  @default(false) @map("is_removed")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([postId, isRemoved, createdAt(sort: Asc)])
+  @@map("comments")
+}
+
+model Reaction {
+  id         String             @id @default(uuid()) @db.Uuid
+  userId     String             @map("user_id") @db.Uuid
+  targetType ReactionTargetType @map("target_type")
+  targetId   String             @map("target_id") @db.Uuid
+  kind       ReactionKind
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, targetType, targetId, kind])
+  @@index([targetType, targetId, kind])
+  @@map("reactions")
+}
+
+model Report {
+  id             String           @id @default(uuid()) @db.Uuid
+  reporterUserId String           @map("reporter_user_id") @db.Uuid
+  targetType     ReportTargetType @map("target_type")
+  targetId       String           @map("target_id") @db.Uuid
+  reason         ReportReason
+  details        String?          @db.Text
+  status         ReportStatus     @default(OPEN)
+  appealNote     String?          @map("appeal_note") @db.Text
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  reporter User               @relation("ReportReporter", fields: [reporterUserId], references: [id], onDelete: Cascade)
+  actions  ModerationAction[]
+
+  @@index([status, createdAt(sort: Desc)])
+  @@map("reports")
+}
+
+model ModerationAction {
+  id              String               @id @default(uuid()) @db.Uuid
+  reportId        String?              @map("report_id") @db.Uuid
+  moderatorUserId String               @map("moderator_user_id") @db.Uuid
+  targetType      ReportTargetType     @map("target_type")
+  targetId        String               @map("target_id") @db.Uuid
+  action          ModerationActionKind
+  reason          String               @db.Text
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  report    Report? @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  moderator User    @relation("ModerationActor", fields: [moderatorUserId], references: [id], onDelete: Cascade)
+
+  @@index([targetType, targetId])
+  @@map("moderation_actions")
+}
+
+model Notification {
+  id              String           @id @default(uuid()) @db.Uuid
+  recipientUserId String           @map("recipient_user_id") @db.Uuid
+  actorUserId     String?          @map("actor_user_id") @db.Uuid
+  kind            NotificationKind
+  targetType      String?          @map("target_type") @db.VarChar(64)
+  targetId        String?          @map("target_id") @db.VarChar(128)
+  message         String           @db.VarChar(500)
+  readAt          DateTime?        @map("read_at") @db.Timestamptz(6)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  recipient User @relation("NotificationRecipient", fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  @@index([recipientUserId, readAt, createdAt(sort: Desc)])
+  @@map("notifications")
 }

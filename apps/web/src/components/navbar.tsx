@@ -11,6 +11,7 @@ import {
   FolderHeart,
   LogOut,
   Menu,
+  MessageSquare,
   Shield,
   Ticket,
   X,
@@ -19,6 +20,7 @@ import { useAuth } from "./auth-provider";
 
 const NAV_ITEMS = [
   { href: "/", label: "Discover", icon: Compass },
+  { href: "/feed", label: "Community", icon: MessageSquare },
   { href: "/diary", label: "Cinema Diary", icon: Ticket },
   { href: "/collections", label: "Collections", icon: FolderHeart },
   { href: "/library", label: "Library", icon: Bookmark },
@@ -68,7 +70,7 @@ export function Navbar() {
                 </Link>
               );
             })}
-            {account?.user.role === "ADMIN" && (
+            {(account?.user.role === "ADMIN" || account?.user.role === "MODERATOR") && (
               <Link
                 href="/admin"
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
@@ -78,7 +80,7 @@ export function Navbar() {
                 }`}
               >
                 <Shield className="h-4 w-4" aria-hidden="true" />
-                Admin
+                {account.user.role === "ADMIN" ? "Admin" : "Moderation"}
               </Link>
             )}
           </nav>

@@ -46,6 +46,13 @@ describe("CineBridge Phase 2 Catalog PostgreSQL integration (pg_trgm + idempoten
 
     prisma = createPrismaClient(env.DATABASE_URL);
     await prisma.$connect();
+    // Ensure a clean catalog slate regardless of prior integration test order
+    await prisma.syncJob.deleteMany({});
+    await prisma.providerUsage.deleteMany({});
+    await prisma.fieldProvenance.deleteMany({});
+    await prisma.title.deleteMany({});
+    await prisma.person.deleteMany({});
+    await prisma.genre.deleteMany({});
 
     const tmdbFetch: FetchLike = async (url) => {
       const target = String(url);

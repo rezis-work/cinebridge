@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "CineBridge",
+    "slug": "cinebridge",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.cinebridge.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Capture cinema ticket stubs and lobby photos for your private Cinema Diary (EXIF/GPS metadata is stripped on upload).",
+        "NSPhotoLibraryUsageDescription": "Attach cinema visit photos and tickets to your private Cinema Diary."
+      }
+    },
+    "android": {
+      "package": "app.cinebridge.mobile",
+      "permissions": ["CAMERA", "READ_MEDIA_IMAGES"]
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Attach cinema visit photos and ticket stubs to your private Cinema Diary.",
+          "cameraPermission": "Capture cinema tickets and screening memories for your Cinema Diary."
+        }
+      ]
+    ]
+  }
+}

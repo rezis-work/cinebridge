@@ -24,6 +24,7 @@ export const TYPES = {
   CollectionRepository: Symbol.for("CollectionRepository"),
   DiaryRepository: Symbol.for("DiaryRepository"),
   DiscoveryRepository: Symbol.for("DiscoveryRepository"),
+  SocialRepository: Symbol.for("SocialRepository"),
 
   // Provider capability symbols (multi-injected into registries)
   MovieMetadataProvider: Symbol.for("MovieMetadataProvider"),
@@ -68,4 +69,8 @@ export const TYPES = {
 
   // Discovery Enrichment & Preferences Use Cases
   DiscoveryEnrichmentUseCase: Symbol.for("DiscoveryEnrichmentUseCase"),
+
+  // Social & Moderation Use Cases
+  SocialUseCase: Symbol.for("SocialUseCase"),
+  ModerationUseCase: Symbol.for("ModerationUseCase"),
 } as const;

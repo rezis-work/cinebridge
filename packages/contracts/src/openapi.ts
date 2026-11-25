@@ -429,6 +429,85 @@ export function buildOpenApiDocument(version = "0.1.0") {
           responses: { "201": { description: "Companion invite sent" } },
         },
       },
+      "/social/profiles/{username}": {
+        get: {
+          tags: ["Social"],
+          summary: "View a user's public profile, follower counts, and public review summary",
+          responses: { "200": { description: "Public profile" }, "404": { description: "Not found" } },
+        },
+      },
+      "/social/follow/{userId}": {
+        post: {
+          tags: ["Social"],
+          summary: "Follow a user (blocked pairs rejected)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Following" } },
+        },
+        delete: {
+          tags: ["Social"],
+          summary: "Unfollow a user",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "204": { description: "Unfollowed" } },
+        },
+      },
+      "/social/block/{userId}": {
+        post: {
+          tags: ["Social"],
+          summary: "Block a user and remove mutual follows",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "User blocked" } },
+        },
+        delete: {
+          tags: ["Social"],
+          summary: "Unblock a user",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "204": { description: "Unblocked" } },
+        },
+      },
+      "/social/feed": {
+        get: {
+          tags: ["Social"],
+          summary: "Fetch cursor-paginated following or discovery feed (filters blocked, muted, and removed content)",
+          responses: { "200": { description: "Social feed page" } },
+        },
+      },
+      "/social/posts": {
+        post: {
+          tags: ["Social"],
+          summary: "Publish a review, recommendation, public collection, sanitized visit card, poll, or question",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Post created" } },
+        },
+      },
+      "/social/titles/{titleId}/reviews": {
+        get: {
+          tags: ["Social"],
+          summary: "List spoiler-aware reviews and platform aggregate rating for a canonical title",
+          responses: { "200": { description: "Reviews and platform aggregate" } },
+        },
+        put: {
+          tags: ["Social"],
+          summary: "Create or edit a spoiler-marked review",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Saved review" } },
+        },
+      },
+      "/social/reports": {
+        post: {
+          tags: ["Trust & Moderation"],
+          summary: "Report abusive content, spam, unmarked spoilers, or copyright issues",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "201": { description: "Report filed" } },
+        },
+      },
+      "/admin/moderation/reports": {
+        get: {
+          tags: ["Trust & Moderation"],
+          summary: "List open/appealed moderation reports (MODERATOR/ADMIN only)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Moderation queue" } },
+        },
+      },
     },
   };
 }

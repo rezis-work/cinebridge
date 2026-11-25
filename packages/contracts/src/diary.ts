@@ -139,3 +139,7 @@ export const RespondVisitInviteRequestSchema = z.object({
   accept: z.boolean(),
   linkedVisitId: z.string().uuid().nullable().optional(),
 });
+
+export type ScreeningFormatInput = z.infer<typeof ScreeningFormatSchema>;
+export type CreateCinemaVisitRequest = z.input<typeof CreateCinemaVisitRequestSchema>;
+export type UploadVisitMediaRequest = z.input<typeof UploadVisitMediaRequestSchema>;

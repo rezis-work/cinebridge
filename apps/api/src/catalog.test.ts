@@ -23,6 +23,7 @@ import {
   InMemoryPersonalLibraryRepository,
   InMemoryProviderOpsRepository,
   InMemorySessionRepository,
+  InMemorySocialRepository,
   InMemoryStorageProvider,
   InMemoryTokenService,
   InMemoryUserRepository,
@@ -94,16 +95,25 @@ function createCatalogHarness(opts?: {
     resilience: { maxRetries: 0, failureThreshold: 1, sleep: async () => undefined },
   });
 
+  const personalLibraryRepo = new InMemoryPersonalLibraryRepository(catalogRepo);
+  const collectionRepo = new InMemoryCollectionRepository(catalogRepo, userRepo);
+
   const { container, pino } = createApiContainer(env, {
     userRepository: userRepo,
     sessionRepository: sessionRepo,
     auditEventRepository: auditRepo,
     catalogRepository: catalogRepo,
     providerOpsRepository: providerOpsRepo,
-    personalLibraryRepository: new InMemoryPersonalLibraryRepository(catalogRepo),
-    collectionRepository: new InMemoryCollectionRepository(catalogRepo, userRepo),
+    personalLibraryRepository: personalLibraryRepo,
+    collectionRepository: collectionRepo,
     diaryRepository: new InMemoryDiaryRepository(catalogRepo, userRepo),
     discoveryRepository: new InMemoryDiscoveryRepository(),
+    socialRepository: new InMemorySocialRepository(
+      userRepo,
+      catalogRepo,
+      personalLibraryRepo,
+      collectionRepo,
+    ),
     storageProvider: new InMemoryStorageProvider(clock),
     cacheService,
     movieProviders: [tmdb],

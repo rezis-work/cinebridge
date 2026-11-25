@@ -16,11 +16,13 @@ import {
   GetUpcomingEpisodesUseCase,
   LoginUseCase,
   LogoutUseCase,
+  ModerationUseCase,
   PersonalLibraryUseCase,
   RotateSessionUseCase,
   RunProviderSyncUseCase,
   SearchCatalogUseCase,
   SignUpUseCase,
+  SocialUseCase,
   SyncCatalogItemUseCase,
   TYPES,
   type AuthConfig,
@@ -42,6 +44,7 @@ import {
   type PersonalLibraryRepository,
   type ProviderOpsRepository,
   type SessionRepository,
+  type SocialRepository,
   type StorageConfig,
   type StorageProvider,
   type TokenService,
@@ -62,6 +65,7 @@ import {
   PrismaPersonalLibraryRepository,
   PrismaProviderOpsRepository,
   PrismaSessionRepository,
+  PrismaSocialRepository,
   PrismaUserRepository,
   type PrismaClient,
 } from "@cinebridge/db";
@@ -95,6 +99,7 @@ export interface ApiContainerOverrides {
   collectionRepository?: CollectionRepository;
   diaryRepository?: DiaryRepository;
   discoveryRepository?: DiscoveryRepository;
+  socialRepository?: SocialRepository;
   cacheService?: CacheService;
   storageProvider?: StorageProvider;
   storageConfig?: StorageConfig;
@@ -167,6 +172,7 @@ export function createApiContainer(
   );
   const usingCustomDiaryRepo = Boolean(overrides.diaryRepository);
   const usingCustomDiscoveryRepo = Boolean(overrides.discoveryRepository);
+  const usingCustomSocialRepo = Boolean(overrides.socialRepository);
 
   let prisma: PrismaClient | null = null;
   if (
@@ -174,7 +180,8 @@ export function createApiContainer(
     !usingCustomCatalogRepos ||
     !usingCustomLibraryRepos ||
     !usingCustomDiaryRepo ||
-    !usingCustomDiscoveryRepo
+    !usingCustomDiscoveryRepo ||
+    !usingCustomSocialRepo
   ) {
     prisma = overrides.prisma ?? createPrismaClient(env.DATABASE_URL);
     container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
@@ -238,6 +245,14 @@ export function createApiContainer(
       .toConstantValue(overrides.discoveryRepository!);
   } else {
     container.bind<DiscoveryRepository>(TYPES.DiscoveryRepository).to(PrismaDiscoveryRepository);
+  }
+
+  if (usingCustomSocialRepo) {
+    container
+      .bind<SocialRepository>(TYPES.SocialRepository)
+      .toConstantValue(overrides.socialRepository!);
+  } else {
+    container.bind<SocialRepository>(TYPES.SocialRepository).to(PrismaSocialRepository);
   }
 
   container
@@ -362,6 +377,10 @@ export function createApiContainer(
   container
     .bind<DiscoveryEnrichmentUseCase>(TYPES.DiscoveryEnrichmentUseCase)
     .to(DiscoveryEnrichmentUseCase);
+
+  // Social & Moderation Use Cases
+  container.bind<SocialUseCase>(TYPES.SocialUseCase).to(SocialUseCase);
+  container.bind<ModerationUseCase>(TYPES.ModerationUseCase).to(ModerationUseCase);
 
   return { container, prisma, redis, pino: pinoInstance };
 }

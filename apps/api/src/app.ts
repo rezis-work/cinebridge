@@ -23,10 +23,12 @@ import {
   type Logger,
   type LoginUseCase,
   type LogoutUseCase,
+  type ModerationUseCase,
   type PersonalLibraryUseCase,
   type RotateSessionUseCase,
   type SearchCatalogUseCase,
   type SignUpUseCase,
+  type SocialUseCase,
 } from "@cinebridge/application";
 import type { ApiEnv } from "@cinebridge/config";
 import {
@@ -39,6 +41,7 @@ import { createApiRouter } from "./routes/api.router.js";
 import { createCatalogRouter } from "./routes/catalog.router.js";
 import { createDiaryRouter } from "./routes/diary.router.js";
 import { createLibraryRouter } from "./routes/library.router.js";
+import { createSocialRouter } from "./routes/social.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -147,6 +150,15 @@ export function createExpressApp(
       requireAuth,
       optionalAuth,
       cinemaDiaryUseCase: container.get<CinemaDiaryUseCase>(TYPES.CinemaDiaryUseCase),
+    }),
+  );
+
+  app.use(
+    createSocialRouter({
+      requireAuth,
+      optionalAuth,
+      socialUseCase: container.get<SocialUseCase>(TYPES.SocialUseCase),
+      moderationUseCase: container.get<ModerationUseCase>(TYPES.ModerationUseCase),
     }),
   );
 
