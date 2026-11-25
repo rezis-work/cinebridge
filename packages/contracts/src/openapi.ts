@@ -508,6 +508,64 @@ export function buildOpenApiDocument(version = "0.1.0") {
           responses: { "200": { description: "Moderation queue" } },
         },
       },
+      "/ai/consent": {
+        get: {
+          tags: ["AI Movie Companion"],
+          summary: "Get the authenticated user's AI consent & privacy settings",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "AI consent settings" } },
+        },
+        patch: {
+          tags: ["AI Movie Companion"],
+          summary: "Update AI opt-in, private diary consent, and spoiler-safe defaults",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Updated AI consent settings" } },
+        },
+      },
+      "/ai/chat": {
+        post: {
+          tags: ["AI Movie Companion"],
+          summary: "Grounded conversational discovery, Upstash Vector semantic search, movie identification, and personalized/group recommendations",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: {
+            "200": { description: "Grounded AI response with verified canonical Title UUIDs" },
+            "403": { description: "AI Companion opted out" },
+            "429": { description: "Per-user AI quota exceeded" },
+          },
+        },
+      },
+      "/ai/diary/ocr": {
+        post: {
+          tags: ["AI Movie Companion"],
+          summary: "Redact ticket PII and extract editable cinema visit draft fields (requires user confirmation)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Editable cinema visit suggestion" } },
+        },
+      },
+      "/ai/collections/suggest": {
+        post: {
+          tags: ["AI Movie Companion"],
+          summary: "Suggest a grounded collection name, theme, and canonical titles (requires user confirmation)",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Collection suggestion" } },
+        },
+      },
+      "/ai/reviews/summary": {
+        post: {
+          tags: ["AI Movie Companion"],
+          summary: "Generate a labeled spoiler-free AI summary of community reviews for a canonical title",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Spoiler-aware AI review summary" } },
+        },
+      },
+      "/ai/recap": {
+        get: {
+          tags: ["AI Movie Companion"],
+          summary: "Generate annual viewing recap and personalized film trivia quiz from verified watch/diary data",
+          security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+          responses: { "200": { description: "Annual recap and quiz" } },
+        },
+      },
     },
   };
 }

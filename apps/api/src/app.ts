@@ -9,6 +9,7 @@ import type { Logger as PinoInstance } from "pino";
 import {
   TYPES,
   type AdminCatalogOpsUseCase,
+  type AIMovieCompanionUseCase,
   type AuthenticateSessionUseCase,
   type CinemaDiaryUseCase,
   type CollectionUseCase,
@@ -42,6 +43,7 @@ import { createCatalogRouter } from "./routes/catalog.router.js";
 import { createDiaryRouter } from "./routes/diary.router.js";
 import { createLibraryRouter } from "./routes/library.router.js";
 import { createSocialRouter } from "./routes/social.router.js";
+import { createAIRouter } from "./routes/ai.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -159,6 +161,13 @@ export function createExpressApp(
       optionalAuth,
       socialUseCase: container.get<SocialUseCase>(TYPES.SocialUseCase),
       moderationUseCase: container.get<ModerationUseCase>(TYPES.ModerationUseCase),
+    }),
+  );
+
+  app.use(
+    createAIRouter({
+      requireAuth,
+      aiUseCase: container.get<AIMovieCompanionUseCase>(TYPES.AIMovieCompanionUseCase),
     }),
   );
 

@@ -11,6 +11,7 @@ import {
 import {
   FakeClock,
   FastPasswordHasher,
+  InMemoryAIRepository,
   InMemoryAuditEventRepository,
   InMemoryCacheService,
   InMemoryCatalogRepository,
@@ -109,6 +110,7 @@ async function createDiaryHarness(maxUploadBytes = 10 * 1024 * 1024) {
       personalLibraryRepo,
       collectionRepo,
     ),
+    aiRepository: new InMemoryAIRepository(),
     storageProvider: storage,
     storageConfig: {
       privateBucket: "cinebridge-private",

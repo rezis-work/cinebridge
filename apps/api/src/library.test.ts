@@ -13,6 +13,7 @@ import {
 import {
   FakeClock,
   FastPasswordHasher,
+  InMemoryAIRepository,
   InMemoryAuditEventRepository,
   InMemoryCacheService,
   InMemoryCatalogRepository,
@@ -94,6 +95,7 @@ async function createLibraryHarness() {
       personalLibraryRepo,
       collectionRepo,
     ),
+    aiRepository: new InMemoryAIRepository(),
     storageProvider: new InMemoryStorageProvider(clock),
     cacheService: new InMemoryCacheService(),
     movieProviders: [new TmdbMovieMetadataProvider({ apiKey: "test-key", fetchFn: tmdbFetch })],

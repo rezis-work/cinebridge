@@ -177,10 +177,6 @@ export interface CinemaProvider extends ProviderDescriptor {
   getShowtimes(cinemaExternalId: string, dateIso: string): Promise<unknown[]>;
 }
 
-export interface AIProvider extends ProviderDescriptor {
-  generateStructured<T>(prompt: string, schemaName: string): Promise<T>;
-}
-
 export interface StorageProvider {
   readonly providerId: string;
   ensureBucket?(bucket: string): Promise<void>;

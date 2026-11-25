@@ -1,0 +1,194 @@
+import type {
+  AIConsentSettings,
+  AIConversation,
+  AIIntent,
+  AIMessage,
+  AIMessageRole,
+  EmbeddingRecord,
+  ScreeningFormat,
+} from "@cinebridge/domain";
+
+export interface AIConfig {
+  dailyRequestLimit: number;
+  dailyTokenLimit: number;
+  vectorNamespace: string;
+}
+
+export interface VectorUpsertItem {
+  id: string;
+  vector: number[];
+  metadata: {
+    targetType: "TITLE";
+    titleId: string;
+    type: "MOVIE" | "SERIES";
+    releaseYear: number | null;
+    genres: string[];
+  };
+}
+
+export interface VectorQueryResult {
+  id: string;
+  score: number;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Serverless Vector Store abstraction (powered by Upstash Vector in production,
+ * with local in-memory fallback in offline dev/tests).
+ */
+export interface VectorStoreProvider {
+  readonly providerId: string;
+  upsert(items: VectorUpsertItem[], namespace?: string): Promise<void>;
+  query(params: {
+    vector: number[];
+    topK: number;
+    filter?: string;
+    namespace?: string;
+  }): Promise<VectorQueryResult[]>;
+  delete(ids: string[], namespace?: string): Promise<void>;
+}
+
+export interface AICompanionRankingInput {
+  intent: AIIntent;
+  sanitizedUserPrompt: string;
+  mood?: string | null;
+  era?: string | null;
+  groupPreferences?: string[];
+  spoilerSafe: boolean;
+  userTasteSummary: string;
+  privateDiarySummary: string | null;
+  candidates: Array<{
+    titleId: string;
+    canonicalTitle: string;
+    releaseYear: number | null;
+    type: "MOVIE" | "SERIES";
+    genres: string[];
+    synopsis: string | null;
+    matchesUserSubscription: boolean;
+    vectorScore: number;
+  }>;
+}
+
+export interface AICompanionRankingOutput {
+  assistantMessage: string;
+  uncertaintyLevel: "LOW" | "MEDIUM" | "HIGH";
+  clarifyingQuestions: string[];
+  rankedCandidates: Array<{
+    titleId: string;
+    score: number;
+    explanation: string;
+    tradeoffs: string | null;
+  }>;
+  promptTokens: number;
+  completionTokens: number;
+  estimatedCostMicros: number;
+}
+
+export interface AIProvider {
+  readonly providerId: string;
+  readonly modelName: string;
+
+  generateEmbedding(text: string): Promise<{
+    vector: number[];
+    tokensUsed: number;
+    modelName: string;
+  }>;
+
+  rankAndExplain(input: AICompanionRankingInput): Promise<AICompanionRankingOutput>;
+
+  summarizeReviews(input: {
+    canonicalTitle: string;
+    spoilerSafe: boolean;
+    sanitizedReviewExcerpts: string[];
+  }): Promise<{
+    summary: string;
+    consensusThemes: string[];
+    caveats: string[];
+    promptTokens: number;
+    completionTokens: number;
+    estimatedCostMicros: number;
+  }>;
+
+  parseRedactedTicketText(input: {
+    redactedText: string;
+    visitedDateHint?: string | null;
+  }): Promise<{
+    titleGuess: string | null;
+    cinemaName: string | null;
+    auditorium: string | null;
+    seat: string | null;
+    format: ScreeningFormat;
+    visitedAt: string | null;
+    ticketPriceMinor: number | null;
+    currencyCode: string | null;
+    confidence: number;
+    promptTokens: number;
+    completionTokens: number;
+    estimatedCostMicros: number;
+  }>;
+}
+
+export interface AIRepository {
+  getConsent(userId: string): Promise<AIConsentSettings>;
+  updateConsent(
+    userId: string,
+    patch: Partial<AIConsentSettings>,
+    now: Date,
+  ): Promise<AIConsentSettings>;
+
+  getDailyUsage(
+    userId: string,
+    dateKey: string,
+  ): Promise<{ requestsUsed: number; tokensUsed: number; costMicros: number }>;
+  incrementDailyUsage(
+    userId: string,
+    dateKey: string,
+    delta: { requests: number; tokens: number; costMicros: number },
+    now: Date,
+  ): Promise<void>;
+
+  createConversation(
+    input: { userId: string; title: string; intent: AIIntent },
+    now: Date,
+  ): Promise<AIConversation>;
+  findConversationById(conversationId: string, userId: string): Promise<AIConversation | null>;
+  listConversations(userId: string, limit: number): Promise<AIConversation[]>;
+  appendMessages(
+    conversationId: string,
+    messages: Array<{ role: AIMessageRole; content: string; citedTitleIds: string[] }>,
+    usageDelta: { tokens: number; costMicros: number },
+    now: Date,
+  ): Promise<AIMessage[]>;
+  deleteConversation(conversationId: string, userId: string): Promise<boolean>;
+  deleteAllUserAIData(userId: string): Promise<{ conversationsDeleted: number; recommendationsDeleted: number }>;
+
+  saveRecommendations(
+    records: Array<{
+      userId: string;
+      conversationId: string | null;
+      titleId: string;
+      score: number;
+      explanation: string;
+      tradeoffs: string | null;
+    }>,
+    now: Date,
+  ): Promise<Array<{ id: string; titleId: string; createdAt: Date }>>;
+
+  findEmbeddingRecord(
+    targetType: "TITLE" | "REVIEW",
+    targetId: string,
+    namespace: string,
+  ): Promise<EmbeddingRecord | null>;
+  upsertEmbeddingRecord(
+    input: {
+      targetType: "TITLE" | "REVIEW";
+      targetId: string;
+      provider: string;
+      namespace: string;
+      modelName: string;
+      dimensions: number;
+      contentHash: string;
+    },
+    now: Date,
+  ): Promise<EmbeddingRecord>;
+}

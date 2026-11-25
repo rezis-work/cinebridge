@@ -13,6 +13,7 @@ import {
   Menu,
   MessageSquare,
   Shield,
+  Sparkles,
   Ticket,
   X,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import { useAuth } from "./auth-provider";
 
 const NAV_ITEMS = [
   { href: "/", label: "Discover", icon: Compass },
+  { href: "/companion", label: "AI Companion", icon: Sparkles },
   { href: "/feed", label: "Community", icon: MessageSquare },
   { href: "/diary", label: "Cinema Diary", icon: Ticket },
   { href: "/collections", label: "Collections", icon: FolderHeart },

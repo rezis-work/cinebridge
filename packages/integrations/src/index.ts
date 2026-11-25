@@ -7,3 +7,5 @@ export * from "./cache.js";
 export * from "./fixtures.js";
 export * from "./media.js";
 export * from "./s3-storage.provider.js";
+export * from "./ai/upstash-vector.provider.js";
+export * from "./ai/openai.provider.js";

@@ -3,6 +3,7 @@ import { Container } from "inversify";
 import { Redis } from "ioredis";
 import {
   AdminCatalogOpsUseCase,
+  AIMovieCompanionUseCase,
   AuthenticateSessionUseCase,
   CatalogProviderRegistry,
   CinemaDiaryUseCase,
@@ -25,6 +26,9 @@ import {
   SocialUseCase,
   SyncCatalogItemUseCase,
   TYPES,
+  type AIConfig,
+  type AIProvider,
+  type AIRepository,
   type AuthConfig,
   type AuditEventRepository,
   type AvailabilityProvider,
@@ -51,11 +55,13 @@ import {
   type TrailerProvider,
   type TVProvider,
   type UserRepository,
+  type VectorStoreProvider,
 } from "@cinebridge/application";
 import type { ApiEnv } from "@cinebridge/config";
 import {
   createPrismaClient,
   DB_TYPES,
+  PrismaAIRepository,
   PrismaAuditEventRepository,
   PrismaCatalogRepository,
   PrismaCollectionRepository,
@@ -70,12 +76,15 @@ import {
   type PrismaClient,
 } from "@cinebridge/db";
 import {
+  InMemoryVectorStoreProvider,
+  OpenAIProvider,
   RedisCacheService,
   S3StorageProvider,
   SharpMediaProcessor,
   SignatureMalwareScanner,
   TmdbMovieMetadataProvider,
   TvMazeProvider,
+  UpstashVectorStoreProvider,
   WatchmodeAvailabilityProvider,
   YouTubeTrailerProvider,
 } from "@cinebridge/integrations";
@@ -100,6 +109,10 @@ export interface ApiContainerOverrides {
   diaryRepository?: DiaryRepository;
   discoveryRepository?: DiscoveryRepository;
   socialRepository?: SocialRepository;
+  aiRepository?: AIRepository;
+  aiProvider?: AIProvider;
+  vectorStoreProvider?: VectorStoreProvider;
+  aiConfig?: AIConfig;
   cacheService?: CacheService;
   storageProvider?: StorageProvider;
   storageConfig?: StorageConfig;
@@ -146,10 +159,16 @@ export function createApiContainer(
     signedUrlTtlSeconds: 300,
     maxUploadBytes: 10 * 1024 * 1024, // 10 MB
   };
+  const aiConfig: AIConfig = overrides.aiConfig ?? {
+    dailyRequestLimit: env.AI_DAILY_REQUEST_LIMIT,
+    dailyTokenLimit: env.AI_DAILY_TOKEN_LIMIT,
+    vectorNamespace: env.UPSTASH_VECTOR_NAMESPACE,
+  };
 
   container.bind<AuthConfig>(TYPES.AuthConfig).toConstantValue(authConfig);
   container.bind<CatalogRuntimeConfig>(TYPES.CatalogRuntimeConfig).toConstantValue(catalogConfig);
   container.bind<StorageConfig>(TYPES.StorageConfig).toConstantValue(storageConfig);
+  container.bind<AIConfig>(TYPES.AIConfig).toConstantValue(aiConfig);
   container.bind<Clock>(TYPES.Clock).toConstantValue(overrides.clock ?? new SystemClock());
   container
     .bind<Logger>(TYPES.Logger)
@@ -173,6 +192,7 @@ export function createApiContainer(
   const usingCustomDiaryRepo = Boolean(overrides.diaryRepository);
   const usingCustomDiscoveryRepo = Boolean(overrides.discoveryRepository);
   const usingCustomSocialRepo = Boolean(overrides.socialRepository);
+  const usingCustomAIRepo = Boolean(overrides.aiRepository);
 
   let prisma: PrismaClient | null = null;
   if (
@@ -181,7 +201,8 @@ export function createApiContainer(
     !usingCustomLibraryRepos ||
     !usingCustomDiaryRepo ||
     !usingCustomDiscoveryRepo ||
-    !usingCustomSocialRepo
+    !usingCustomSocialRepo ||
+    !usingCustomAIRepo
   ) {
     prisma = overrides.prisma ?? createPrismaClient(env.DATABASE_URL);
     container.bind<PrismaClient>(DB_TYPES.PrismaClient).toConstantValue(prisma);
@@ -253,6 +274,12 @@ export function createApiContainer(
       .toConstantValue(overrides.socialRepository!);
   } else {
     container.bind<SocialRepository>(TYPES.SocialRepository).to(PrismaSocialRepository);
+  }
+
+  if (usingCustomAIRepo) {
+    container.bind<AIRepository>(TYPES.AIRepository).toConstantValue(overrides.aiRepository!);
+  } else {
+    container.bind<AIRepository>(TYPES.AIRepository).to(PrismaAIRepository);
   }
 
   container
@@ -378,9 +405,35 @@ export function createApiContainer(
     .bind<DiscoveryEnrichmentUseCase>(TYPES.DiscoveryEnrichmentUseCase)
     .to(DiscoveryEnrichmentUseCase);
 
+  // AI Movie Companion & Upstash Vector Providers
+  container.bind<AIProvider>(TYPES.AIProvider).toConstantValue(
+    overrides.aiProvider ??
+      new OpenAIProvider({
+        apiKey: env.OPENAI_API_KEY,
+        baseUrl: env.OPENAI_API_BASE_URL,
+        model: env.OPENAI_MODEL,
+        embeddingModel: env.OPENAI_EMBEDDING_MODEL,
+      }),
+  );
+  container.bind<VectorStoreProvider>(TYPES.VectorStoreProvider).toConstantValue(
+    overrides.vectorStoreProvider ??
+      (env.UPSTASH_VECTOR_REST_URL && env.UPSTASH_VECTOR_REST_TOKEN
+        ? new UpstashVectorStoreProvider({
+            url: env.UPSTASH_VECTOR_REST_URL,
+            token: env.UPSTASH_VECTOR_REST_TOKEN,
+            defaultNamespace: env.UPSTASH_VECTOR_NAMESPACE,
+          })
+        : new InMemoryVectorStoreProvider()),
+  );
+
   // Social & Moderation Use Cases
   container.bind<SocialUseCase>(TYPES.SocialUseCase).to(SocialUseCase);
   container.bind<ModerationUseCase>(TYPES.ModerationUseCase).to(ModerationUseCase);
+
+  // AI Movie Companion Use Case
+  container
+    .bind<AIMovieCompanionUseCase>(TYPES.AIMovieCompanionUseCase)
+    .to(AIMovieCompanionUseCase);
 
   return { container, prisma, redis, pino: pinoInstance };
 }

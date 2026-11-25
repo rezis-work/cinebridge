@@ -5,6 +5,7 @@ import { parseApiEnv } from "@cinebridge/config";
 import {
   FakeClock,
   FastPasswordHasher,
+  InMemoryAIRepository,
   InMemoryAuditEventRepository,
   InMemoryCacheService,
   InMemoryCatalogRepository,
@@ -64,6 +65,7 @@ function createTestHarness(extraEnv: Record<string, string> = {}) {
       personalLibraryRepo,
       collectionRepo,
     ),
+    aiRepository: new InMemoryAIRepository(),
     storageProvider: new InMemoryStorageProvider(clock),
     cacheService: new InMemoryCacheService(),
     passwordHasher: new FastPasswordHasher(),

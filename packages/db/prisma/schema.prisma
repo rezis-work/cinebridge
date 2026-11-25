@@ -74,6 +74,9 @@ model User {
   reportsFiled   Report[] @relation("ReportReporter")
   moderationActions ModerationAction[] @relation("ModerationActor")
   notifications  Notification[] @relation("NotificationRecipient")
+  aiConversations AIConversation[]
+  recommendations Recommendation[]
+  aiUsageDaily   AIUsageDaily[]
 
   @@index([role])
   @@index([deletedAt])
@@ -102,8 +105,10 @@ model Preference {
   locale                 String     @default("en") @db.VarChar(12)
   countryCode            String     @default("US") @map("country_code") @db.VarChar(2)
   currencyCode           String     @default("USD") @map("currency_code") @db.VarChar(3)
-  timezone               String     @default("UTC") @db.VarChar(64)
+  timezone                  String     @default("UTC") @db.VarChar(64)
+  aiEnabled                 Boolean    @default(true) @map("ai_enabled")
   allowAiDiaryUsage         Boolean    @default(false) @map("allow_ai_diary_usage")
+  aiSpoilerSafeMode         Boolean    @default(true) @map("ai_spoiler_safe_mode")
   defaultDiaryVisibility    Visibility @default(PRIVATE) @map("default_diary_visibility")
   selectedStreamingServices String[]   @default([]) @map("selected_streaming_services")
   updatedAt                 DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -283,6 +288,7 @@ model Title {
   trailers            TitleTrailer[]
   reviews             Review[]
   posts               Post[]
+  recommendations     Recommendation[]
 
   @@index([type, isTombstoned, popularityScore(sort: Desc)])
   @@index([releaseYear])
@@ -1216,4 +1222,111 @@ model Notification {
 
   @@index([recipientUserId, readAt, createdAt(sort: Desc)])
   @@map("notifications")
+}
+
+// ============================================================
+// Phase 7: AI Movie Companion (Upstash Vector + Grounded AI)
+// ============================================================
+
+enum AIIntent {
+  DISCOVERY
+  IDENTIFY_MOVIE
+  PERSONALIZED_RECOMMENDATION
+  GROUP_RECOMMENDATION
+  COLLECTION_ASSISTANT
+  DIARY_OCR
+  REVIEW_SUMMARY
+  RECAP_QUIZ
+}
+
+enum AIMessageRole {
+  USER
+  ASSISTANT
+}
+
+enum EmbeddingTargetType {
+  TITLE
+  REVIEW
+}
+
+model AIConversation {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @map("user_id") @db.Uuid
+  title               String   @db.VarChar(160)
+  intent              AIIntent @default(DISCOVERY)
+  totalTokensUsed     Int      @default(0) @map("total_tokens_used")
+  estimatedCostMicros Int      @default(0) @map("estimated_cost_micros")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages        AIMessage[]
+  recommendations Recommendation[]
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("ai_conversations")
+}
+
+model AIMessage {
+  id             String        @id @default(uuid()) @db.Uuid
+  conversationId String        @map("conversation_id") @db.Uuid
+  role           AIMessageRole
+  content        String        @db.Text
+  citedTitleIds  String[]      @default([]) @map("cited_title_ids")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  conversation AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt(sort: Asc)])
+  @@map("ai_messages")
+}
+
+model Recommendation {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  conversationId String?  @map("conversation_id") @db.Uuid
+  titleId        String   @map("title_id") @db.Uuid
+  score          Float
+  explanation    String   @db.Text
+  tradeoffs      String?  @db.Text
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation AIConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  title        Title           @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([titleId])
+  @@map("recommendations")
+}
+
+model EmbeddingRecord {
+  id          String              @id @default(uuid()) @db.Uuid
+  targetType  EmbeddingTargetType @map("target_type")
+  targetId    String              @map("target_id") @db.Uuid
+  provider    String              @db.VarChar(64)
+  namespace   String              @db.VarChar(64)
+  modelName   String              @map("model_name") @db.VarChar(80)
+  dimensions  Int
+  contentHash String              @map("content_hash") @db.VarChar(64)
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([targetType, targetId, namespace])
+  @@index([namespace, provider])
+  @@map("embedding_records")
+}
+
+model AIUsageDaily {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  dateKey      String   @map("date_key") @db.VarChar(10)
+  requestsUsed Int      @default(0) @map("requests_used")
+  tokensUsed   Int      @default(0) @map("tokens_used")
+  costMicros   Int      @default(0) @map("cost_micros")
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dateKey])
+  @@map("ai_usage_daily")
 }

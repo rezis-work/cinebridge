@@ -27,6 +27,15 @@ export const BaseEnvSchema = z.object({
   STORAGE_BUCKET_PRIVATE: z.string().default("cinebridge-private"),
   STORAGE_ACCESS_KEY_ID: z.string().default("cinebridge_s3"),
   STORAGE_SECRET_ACCESS_KEY: z.string().default("cinebridge_s3_secret"),
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_API_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
+  OPENAI_MODEL: z.string().default("gpt-4o-mini"),
+  OPENAI_EMBEDDING_MODEL: z.string().default("text-embedding-3-small"),
+  UPSTASH_VECTOR_REST_URL: z.string().url().optional(),
+  UPSTASH_VECTOR_REST_TOKEN: z.string().optional(),
+  UPSTASH_VECTOR_NAMESPACE: z.string().default("catalog-titles"),
+  AI_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(1).max(10000).default(50),
+  AI_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(1000).max(5000000).default(100000),
 });
 
 export const ApiEnvSchema = BaseEnvSchema.extend({

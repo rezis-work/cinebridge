@@ -10,6 +10,7 @@ import {
 import {
   FakeClock,
   FastPasswordHasher,
+  InMemoryAIRepository,
   InMemoryAuditEventRepository,
   InMemoryCacheService,
   InMemoryCatalogRepository,
@@ -86,6 +87,7 @@ async function createSocialHarness() {
     diaryRepository: diaryRepo,
     discoveryRepository: new InMemoryDiscoveryRepository(),
     socialRepository: socialRepo,
+    aiRepository: new InMemoryAIRepository(),
     storageProvider: new InMemoryStorageProvider(clock),
     cacheService: new InMemoryCacheService(),
     movieProviders: [new TmdbMovieMetadataProvider({ apiKey: "social-key", fetchFn: tmdbFetch })],

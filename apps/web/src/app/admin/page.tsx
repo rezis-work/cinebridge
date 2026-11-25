@@ -130,6 +130,21 @@ export default function AdminPage() {
     }
   };
 
+  const handleReindexVectors = async () => {
+    setSyncing(true);
+    setError(null);
+    try {
+      await apiRequest("/v1/admin/ai/reindex", {
+        method: "POST",
+        body: JSON.stringify({ limit: 100 }),
+      });
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Upstash Vector reindex failed");
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   if (!authLoading && (!account || !isModerator)) {
     return (
       <div
@@ -169,6 +184,15 @@ export default function AdminPage() {
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Sync TVmaze
+            </button>
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => void handleReindexVectors()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-1.5 text-xs font-medium text-amber-200 hover:border-amber-400"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Index Upstash Vector
             </button>
           </div>
         )}

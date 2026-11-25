@@ -10,3 +10,5 @@ export * from "./diary-policies.js";
 export * from "./discovery.js";
 export * from "./social.js";
 export * from "./social-policies.js";
+export * from "./ai.js";
+export * from "./ai-policies.js";

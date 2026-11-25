@@ -12,6 +12,7 @@ import {
 import {
   FakeClock,
   FastPasswordHasher,
+  InMemoryAIRepository,
   InMemoryAuditEventRepository,
   InMemoryCacheService,
   InMemoryCatalogRepository,
@@ -114,6 +115,7 @@ function createCatalogHarness(opts?: {
       personalLibraryRepo,
       collectionRepo,
     ),
+    aiRepository: new InMemoryAIRepository(),
     storageProvider: new InMemoryStorageProvider(clock),
     cacheService,
     movieProviders: [tmdb],
