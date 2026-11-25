@@ -69,7 +69,7 @@ function setSessionCookie(res: Response, env: ApiEnv, token: string): void {
   res.cookie(env.SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     secure: env.COOKIE_SECURE,
-    sameSite: "lax",
+    sameSite: env.COOKIE_SECURE ? "none" : "lax",
     maxAge: env.SESSION_TTL_SECONDS * 1000,
     path: "/",
   });
@@ -79,7 +79,7 @@ function clearSessionCookie(res: Response, env: ApiEnv): void {
   res.clearCookie(env.SESSION_COOKIE_NAME, {
     httpOnly: true,
     secure: env.COOKIE_SECURE,
-    sameSite: "lax",
+    sameSite: env.COOKIE_SECURE ? "none" : "lax",
     path: "/",
   });
 }
