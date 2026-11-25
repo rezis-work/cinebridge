@@ -19,6 +19,7 @@
     "db:migrate": "pnpm --filter @cinebridge/db db:migrate",
     "db:migrate:deploy": "pnpm --filter @cinebridge/db db:migrate:deploy",
     "db:seed": "pnpm --filter @cinebridge/db db:seed",
+    "db:import-catalog": "pnpm --filter @cinebridge/db db:import-catalog",
     "db:validate": "pnpm --filter @cinebridge/db db:validate",
     "infra:up": "docker-compose -f docker/docker-compose.yml up -d",
     "infra:down": "docker-compose -f docker/docker-compose.yml down"
