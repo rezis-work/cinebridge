@@ -19,7 +19,10 @@ import {
   TrendingCatalogQuerySchema,
   UpcomingEpisodesQuerySchema,
 } from "@cinebridge/contracts";
-import type { TitleSummary } from "@cinebridge/domain";
+import type { ApiEnv } from "@cinebridge/config";
+import { CatalogAutoSyncService, type PrismaClient } from "@cinebridge/db";
+import { ForbiddenError, type TitleSummary } from "@cinebridge/domain";
+import type { Logger as PinoLogger } from "pino";
 import type {
   createOptionalAuthMiddleware,
   createRequireAuthMiddleware,
@@ -67,6 +70,9 @@ export interface CatalogRouterDeps {
   getUpcomingEpisodesUseCase: GetUpcomingEpisodesUseCase;
   adminCatalogOpsUseCase: AdminCatalogOpsUseCase;
   discoveryEnrichmentUseCase: DiscoveryEnrichmentUseCase;
+  prisma?: PrismaClient;
+  env?: ApiEnv;
+  logger?: PinoLogger;
 }
 
 export function createCatalogRouter(deps: CatalogRouterDeps): Router {
@@ -410,6 +416,101 @@ export function createCatalogRouter(deps: CatalogRouterDeps): Router {
         req.requestId,
       );
       res.status(200).json(job);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/v1/admin/catalog-stats", deps.requireAuth, async (req, res, next) => {
+    try {
+      if (req.principal?.role !== "ADMIN") {
+        throw new ForbiddenError("Admin role required");
+      }
+      if (!deps.prisma) {
+        res.status(200).json({
+          totalTitles: 0,
+          moviesCount: 0,
+          seriesCount: 0,
+          titlesWithCredits: 0,
+          peopleCount: 0,
+          vectorsIndexed: 0,
+        });
+        return;
+      }
+      const [totalTitles, moviesCount, seriesCount, titlesWithCredits, peopleCount, vectorsIndexed] =
+        await Promise.all([
+          deps.prisma.title.count({ where: { isTombstoned: false } }),
+          deps.prisma.title.count({ where: { isTombstoned: false, type: "MOVIE" } }),
+          deps.prisma.title.count({ where: { isTombstoned: false, type: "SERIES" } }),
+          deps.prisma.title.count({
+            where: { isTombstoned: false, credits: { some: {} } },
+          }),
+          deps.prisma.person.count(),
+          deps.prisma.embeddingRecord.count({ where: { targetType: "TITLE" } }),
+        ]);
+      res.status(200).json({
+        totalTitles,
+        moviesCount,
+        seriesCount,
+        titlesWithCredits,
+        peopleCount,
+        vectorsIndexed,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  let manualAutoSyncRunning = false;
+
+  router.post("/v1/admin/auto-sync", deps.requireAuth, async (req, res, next) => {
+    try {
+      if (req.principal?.role !== "ADMIN") {
+        throw new ForbiddenError("Admin role required");
+      }
+      const body = z
+        .object({
+          mode: z.enum(["freshness", "deep"]).default("freshness"),
+        })
+        .parse(req.body ?? {});
+
+      if (!deps.prisma || !deps.env) {
+        res.status(400).json({ error: "Auto-sync requires database connection" });
+        return;
+      }
+      if (manualAutoSyncRunning) {
+        res.status(409).json({ error: "An auto-sync run is already in progress" });
+        return;
+      }
+
+      const autoSync = new CatalogAutoSyncService(deps.prisma, {
+        tmdbApiKey: deps.env.TMDB_API_KEY,
+        tmdbBaseUrl: deps.env.TMDB_API_BASE_URL,
+        tvmazeBaseUrl: deps.env.TVMAZE_API_BASE_URL,
+        openaiApiKey: deps.env.OPENAI_API_KEY,
+        openaiEmbeddingModel: deps.env.OPENAI_EMBEDDING_MODEL,
+        upstashVectorUrl: deps.env.UPSTASH_VECTOR_REST_URL,
+        upstashVectorToken: deps.env.UPSTASH_VECTOR_REST_TOKEN,
+        upstashVectorNamespace: deps.env.UPSTASH_VECTOR_NAMESPACE,
+        upstashVectorDimensions: deps.env.UPSTASH_VECTOR_DIMENSIONS,
+        log: (msg, meta) => deps.logger?.info(meta ?? {}, `[AdminAutoSync] ${msg}`),
+      });
+
+      manualAutoSyncRunning = true;
+      void (body.mode === "freshness"
+        ? autoSync.runFreshnessSync("admin")
+        : autoSync.runDeepExpansionSync(undefined, "admin")
+      )
+        .catch((err) => deps.logger?.error({ err, mode: body.mode }, "Admin auto-sync failed"))
+        .finally(() => {
+          manualAutoSyncRunning = false;
+        });
+
+      res.status(202).json({
+        accepted: true,
+        mode: body.mode,
+        message: `Started ${body.mode} sync in background. Watch Sync Runs History for live status.`,
+      });
     } catch (err) {
       next(err);
     }

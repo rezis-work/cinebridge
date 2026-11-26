@@ -7,7 +7,10 @@ import type {
   NormalizedSeasonInput,
   NormalizedTitleInput,
 } from "@cinebridge/application";
-import { PrismaCatalogRepository } from "./repositories/catalog.repositories.js";
+import {
+  PrismaCatalogRepository,
+  PrismaProviderOpsRepository,
+} from "./repositories/catalog.repositories.js";
 
 const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w780";
 const TMDB_ATTRIBUTION =
@@ -443,6 +446,7 @@ function normalizeTmdbSeries(raw: TmdbTvPayload): NormalizedTitleInput {
  */
 export class CatalogAutoSyncService {
   private readonly catalogRepo: PrismaCatalogRepository;
+  private readonly providerOpsRepo: PrismaProviderOpsRepository;
   private readonly tmdbBaseUrl: string;
   private readonly tvmazeBaseUrl: string;
   private readonly log: (msg: string, meta?: Record<string, unknown>) => void;
@@ -452,6 +456,7 @@ export class CatalogAutoSyncService {
     private readonly config: CatalogAutoSyncConfig,
   ) {
     this.catalogRepo = new PrismaCatalogRepository(prisma);
+    this.providerOpsRepo = new PrismaProviderOpsRepository(prisma);
     this.tmdbBaseUrl = (config.tmdbBaseUrl ?? "https://api.themoviedb.org/3").replace(/\/$/, "");
     this.tvmazeBaseUrl = (config.tvmazeBaseUrl ?? "https://api.tvmaze.com").replace(/\/$/, "");
     this.log = config.log ?? ((msg, meta) => console.log(`[CatalogAutoSync] ${msg}`, meta ?? ""));
@@ -833,71 +838,118 @@ export class CatalogAutoSyncService {
   /**
    * Daily Freshness Sync: now_playing, upcoming, trending movies + TV on_the_air + TVmaze schedule + credits backfill + vector embed.
    */
-  async runFreshnessSync(): Promise<CatalogSyncRunSummary> {
+  async runFreshnessSync(trigger: "worker" | "admin" = "worker"): Promise<CatalogSyncRunSummary> {
+    const startedAt = new Date();
     const t0 = Date.now();
-    const apiKey = this.config.tmdbApiKey?.trim();
-    const movieIds = new Set<number>();
-    const seriesIds = new Set<number>();
+    const job = await this.providerOpsRepo.createSyncJob({
+      providerId: "auto-sync",
+      jobType: `${trigger}:freshness`,
+      checkpoint: "Starting freshness sync (TMDB + TVmaze + Credits + Vector)...",
+      startedAt,
+    });
 
-    if (apiKey) {
-      const movieFeeds = [
-        "/movie/now_playing?page=1",
-        "/movie/now_playing?page=2",
-        "/movie/upcoming?page=1",
-        "/movie/upcoming?page=2",
-        "/trending/movie/week?page=1",
-      ];
-      for (const path of movieFeeds) {
-        const data = await fetchJsonWithRetry<{ results?: Array<{ id: number; poster_path?: string | null }> }>(
-          `${this.tmdbBaseUrl}${path}&api_key=${encodeURIComponent(apiKey)}&language=en-US`,
-        );
-        for (const r of data?.results ?? []) {
-          if (r.id && r.poster_path) movieIds.add(r.id);
+    try {
+      const apiKey = this.config.tmdbApiKey?.trim();
+      const movieIds = new Set<number>();
+      const seriesIds = new Set<number>();
+
+      if (apiKey) {
+        const movieFeeds = [
+          "/movie/now_playing?page=1",
+          "/movie/now_playing?page=2",
+          "/movie/upcoming?page=1",
+          "/movie/upcoming?page=2",
+          "/trending/movie/week?page=1",
+        ];
+        for (const path of movieFeeds) {
+          const data = await fetchJsonWithRetry<{
+            results?: Array<{ id: number; poster_path?: string | null }>;
+          }>(`${this.tmdbBaseUrl}${path}&api_key=${encodeURIComponent(apiKey)}&language=en-US`);
+          for (const r of data?.results ?? []) {
+            if (r.id && r.poster_path) movieIds.add(r.id);
+          }
+          await sleep(100);
         }
-        await sleep(100);
+
+        const tvFeeds = ["/tv/on_the_air?page=1", "/trending/tv/week?page=1"];
+        for (const path of tvFeeds) {
+          const data = await fetchJsonWithRetry<{
+            results?: Array<{ id: number; poster_path?: string | null }>;
+          }>(`${this.tmdbBaseUrl}${path}&api_key=${encodeURIComponent(apiKey)}&language=en-US`);
+          for (const r of data?.results ?? []) {
+            if (r.id && r.poster_path) seriesIds.add(r.id);
+          }
+          await sleep(100);
+        }
       }
 
-      const tvFeeds = ["/tv/on_the_air?page=1", "/trending/tv/week?page=1"];
-      for (const path of tvFeeds) {
-        const data = await fetchJsonWithRetry<{ results?: Array<{ id: number; poster_path?: string | null }> }>(
-          `${this.tmdbBaseUrl}${path}&api_key=${encodeURIComponent(apiKey)}&language=en-US`,
-        );
-        for (const r of data?.results ?? []) {
-          if (r.id && r.poster_path) seriesIds.add(r.id);
-        }
-        await sleep(100);
-      }
+      const movies = await this.upsertTmdbMovieIds([...movieIds], 45);
+      const series = await this.upsertTmdbSeriesIds([...seriesIds], 20);
+      const scheduleEpisodesSynced = await this.syncTvMazeUpcomingSchedule(7);
+      const creditsBackfilled = await this.backfillMissingCredits(35);
+      const vectorsIndexed = await this.indexNewVectorsIncremental(160);
+      const totalCatalogTitles = await this.prisma.title.count({ where: { isTombstoned: false } });
+      const durationMs = Date.now() - t0;
+
+      const itemsCreated = movies.created + series.created;
+      const itemsUpdated = movies.updated + series.updated + creditsBackfilled;
+      const itemsProcessed = itemsCreated + itemsUpdated + scheduleEpisodesSynced;
+      const checkpoint = `movies:+${movies.created}/${movies.updated}u · series:+${series.created}/${series.updated}u · credits:${creditsBackfilled} · episodes:${scheduleEpisodesSynced} · vectors:${vectorsIndexed} · catalog:${totalCatalogTitles} · ${(durationMs / 1000).toFixed(1)}s`;
+
+      await this.providerOpsRepo.finishSyncJob({
+        jobId: job.id,
+        status: "COMPLETED",
+        checkpoint: checkpoint.slice(0, 250),
+        itemsProcessed,
+        itemsCreated,
+        itemsUpdated,
+        duplicatesSkipped: 0,
+        reviewsQueued: 0,
+        finishedAt: new Date(),
+        errorMessage: null,
+      });
+
+      const summary: CatalogSyncRunSummary = {
+        mode: "freshness",
+        moviesCreated: movies.created,
+        moviesUpdated: movies.updated,
+        seriesCreated: series.created,
+        seriesUpdated: series.updated,
+        creditsBackfilled,
+        scheduleEpisodesSynced,
+        vectorsIndexed,
+        totalCatalogTitles,
+        durationMs,
+      };
+      this.log("Freshness sync complete", summary as unknown as Record<string, unknown>);
+      return summary;
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      await this.providerOpsRepo.finishSyncJob({
+        jobId: job.id,
+        status: "FAILED",
+        checkpoint: `Failed after ${((Date.now() - t0) / 1000).toFixed(1)}s`,
+        itemsProcessed: 0,
+        itemsCreated: 0,
+        itemsUpdated: 0,
+        duplicatesSkipped: 0,
+        reviewsQueued: 0,
+        finishedAt: new Date(),
+        errorMessage,
+      });
+      throw err;
     }
-
-    const movies = await this.upsertTmdbMovieIds([...movieIds], 45);
-    const series = await this.upsertTmdbSeriesIds([...seriesIds], 20);
-    const scheduleEpisodesSynced = await this.syncTvMazeUpcomingSchedule(7);
-    const creditsBackfilled = await this.backfillMissingCredits(35);
-    const vectorsIndexed = await this.indexNewVectorsIncremental(160);
-    const totalCatalogTitles = await this.prisma.title.count({ where: { isTombstoned: false } });
-
-    const summary: CatalogSyncRunSummary = {
-      mode: "freshness",
-      moviesCreated: movies.created,
-      moviesUpdated: movies.updated,
-      seriesCreated: series.created,
-      seriesUpdated: series.updated,
-      creditsBackfilled,
-      scheduleEpisodesSynced,
-      vectorsIndexed,
-      totalCatalogTitles,
-      durationMs: Date.now() - t0,
-    };
-    this.log("Freshness sync complete", summary as unknown as Record<string, unknown>);
-    return summary;
   }
 
   /**
    * Weekly Deep Catalog Expansion: rotates across decades, Georgian & world cinema, documentaries, animation.
    */
-  async runDeepExpansionSync(sliceOverride?: number): Promise<CatalogSyncRunSummary> {
+  async runDeepExpansionSync(
+    sliceOverride?: number,
+    trigger: "worker" | "admin" = "worker",
+  ): Promise<CatalogSyncRunSummary> {
+    const startedAt = new Date();
     const t0 = Date.now();
-    const apiKey = this.config.tmdbApiKey?.trim();
     const weekNumber = Math.floor(Date.now() / (7 * 86_400_000));
     const slices = [
       "sort_by=vote_average.desc&vote_count.gte=500&primary_release_date.gte=2020-01-01",
@@ -912,47 +964,95 @@ export class CatalogAutoSyncService {
     const sliceIdx = (sliceOverride ?? weekNumber) % slices.length;
     const filter = slices[sliceIdx]!;
 
-    const movieIds = new Set<number>();
-    const seriesIds = new Set<number>();
+    const job = await this.providerOpsRepo.createSyncJob({
+      providerId: "auto-sync",
+      jobType: `${trigger}:deep:slice-${sliceIdx}`,
+      checkpoint: `Starting deep catalog expansion slice #${sliceIdx}...`,
+      startedAt,
+    });
 
-    if (apiKey) {
-      for (const page of [1, 2, 3]) {
-        const data = await fetchJsonWithRetry<{ results?: Array<{ id: number; poster_path?: string | null }> }>(
-          `${this.tmdbBaseUrl}/discover/movie?${filter}&page=${page}&api_key=${encodeURIComponent(apiKey)}&language=en-US&include_adult=false`,
-        );
-        for (const r of data?.results ?? []) {
-          if (r.id && r.poster_path) movieIds.add(r.id);
+    try {
+      const apiKey = this.config.tmdbApiKey?.trim();
+      const movieIds = new Set<number>();
+      const seriesIds = new Set<number>();
+
+      if (apiKey) {
+        for (const page of [1, 2, 3]) {
+          const data = await fetchJsonWithRetry<{
+            results?: Array<{ id: number; poster_path?: string | null }>;
+          }>(
+            `${this.tmdbBaseUrl}/discover/movie?${filter}&page=${page}&api_key=${encodeURIComponent(apiKey)}&language=en-US&include_adult=false`,
+          );
+          for (const r of data?.results ?? []) {
+            if (r.id && r.poster_path) movieIds.add(r.id);
+          }
+          await sleep(110);
         }
-        await sleep(110);
+
+        const tvData = await fetchJsonWithRetry<{
+          results?: Array<{ id: number; poster_path?: string | null }>;
+        }>(
+          `${this.tmdbBaseUrl}/discover/tv?sort_by=vote_average.desc&vote_count.gte=300&page=${(sliceIdx % 5) + 1}&api_key=${encodeURIComponent(apiKey)}&language=en-US`,
+        );
+        for (const r of tvData?.results ?? []) {
+          if (r.id && r.poster_path) seriesIds.add(r.id);
+        }
       }
 
-      const tvData = await fetchJsonWithRetry<{ results?: Array<{ id: number; poster_path?: string | null }> }>(
-        `${this.tmdbBaseUrl}/discover/tv?sort_by=vote_average.desc&vote_count.gte=300&page=${(sliceIdx % 5) + 1}&api_key=${encodeURIComponent(apiKey)}&language=en-US`,
-      );
-      for (const r of tvData?.results ?? []) {
-        if (r.id && r.poster_path) seriesIds.add(r.id);
-      }
+      const movies = await this.upsertTmdbMovieIds([...movieIds], 60);
+      const series = await this.upsertTmdbSeriesIds([...seriesIds], 20);
+      const creditsBackfilled = await this.backfillMissingCredits(50);
+      const vectorsIndexed = await this.indexNewVectorsIncremental(200);
+      const totalCatalogTitles = await this.prisma.title.count({ where: { isTombstoned: false } });
+      const durationMs = Date.now() - t0;
+
+      const itemsCreated = movies.created + series.created;
+      const itemsUpdated = movies.updated + series.updated + creditsBackfilled;
+      const itemsProcessed = itemsCreated + itemsUpdated;
+      const checkpoint = `slice#${sliceIdx} · movies:+${movies.created}/${movies.updated}u · series:+${series.created}/${series.updated}u · credits:${creditsBackfilled} · vectors:${vectorsIndexed} · catalog:${totalCatalogTitles} · ${(durationMs / 1000).toFixed(1)}s`;
+
+      await this.providerOpsRepo.finishSyncJob({
+        jobId: job.id,
+        status: "COMPLETED",
+        checkpoint: checkpoint.slice(0, 250),
+        itemsProcessed,
+        itemsCreated,
+        itemsUpdated,
+        duplicatesSkipped: 0,
+        reviewsQueued: 0,
+        finishedAt: new Date(),
+        errorMessage: null,
+      });
+
+      const summary: CatalogSyncRunSummary = {
+        mode: "deep",
+        moviesCreated: movies.created,
+        moviesUpdated: movies.updated,
+        seriesCreated: series.created,
+        seriesUpdated: series.updated,
+        creditsBackfilled,
+        scheduleEpisodesSynced: 0,
+        vectorsIndexed,
+        totalCatalogTitles,
+        durationMs,
+      };
+      this.log("Deep expansion sync complete", { sliceIdx, ...summary });
+      return summary;
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      await this.providerOpsRepo.finishSyncJob({
+        jobId: job.id,
+        status: "FAILED",
+        checkpoint: `Slice #${sliceIdx} failed after ${((Date.now() - t0) / 1000).toFixed(1)}s`,
+        itemsProcessed: 0,
+        itemsCreated: 0,
+        itemsUpdated: 0,
+        duplicatesSkipped: 0,
+        reviewsQueued: 0,
+        finishedAt: new Date(),
+        errorMessage,
+      });
+      throw err;
     }
-
-    const movies = await this.upsertTmdbMovieIds([...movieIds], 60);
-    const series = await this.upsertTmdbSeriesIds([...seriesIds], 20);
-    const creditsBackfilled = await this.backfillMissingCredits(50);
-    const vectorsIndexed = await this.indexNewVectorsIncremental(200);
-    const totalCatalogTitles = await this.prisma.title.count({ where: { isTombstoned: false } });
-
-    const summary: CatalogSyncRunSummary = {
-      mode: "deep",
-      moviesCreated: movies.created,
-      moviesUpdated: movies.updated,
-      seriesCreated: series.created,
-      seriesUpdated: series.updated,
-      creditsBackfilled,
-      scheduleEpisodesSynced: 0,
-      vectorsIndexed,
-      totalCatalogTitles,
-      durationMs: Date.now() - t0,
-    };
-    this.log("Deep expansion sync complete", { sliceIdx, ...summary });
-    return summary;
   }
 }

@@ -6,6 +6,7 @@ import helmet from "helmet";
 import type { Container } from "inversify";
 import { pinoHttp } from "pino-http";
 import type { Logger as PinoInstance } from "pino";
+import { DB_TYPES, type PrismaClient } from "@cinebridge/db";
 import {
   TYPES,
   type AdminCatalogOpsUseCase,
@@ -151,6 +152,11 @@ export function createExpressApp(
       discoveryEnrichmentUseCase: container.get<DiscoveryEnrichmentUseCase>(
         TYPES.DiscoveryEnrichmentUseCase,
       ),
+      prisma: container.isBound(DB_TYPES.PrismaClient)
+        ? container.get<PrismaClient>(DB_TYPES.PrismaClient)
+        : undefined,
+      env,
+      logger: pinoInstance,
     }),
   );
 
