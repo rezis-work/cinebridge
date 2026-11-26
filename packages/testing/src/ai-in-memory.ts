@@ -8,6 +8,8 @@ import type {
   AIMessage,
   AIMessageRole,
   EmbeddingRecord,
+  RecommendationFeedback,
+  StoredRecommendationRecord,
 } from "@cinebridge/domain";
 
 @injectable()
@@ -18,16 +20,7 @@ export class InMemoryAIRepository implements AIRepository {
     { requestsUsed: number; tokensUsed: number; costMicros: number }
   >();
   public readonly conversations = new Map<string, AIConversation>();
-  public readonly recommendations: Array<{
-    id: string;
-    userId: string;
-    conversationId: string | null;
-    titleId: string;
-    score: number;
-    explanation: string;
-    tradeoffs: string | null;
-    createdAt: Date;
-  }> = [];
+  public readonly recommendations: StoredRecommendationRecord[] = [];
   public readonly embeddings = new Map<string, EmbeddingRecord>();
 
   async getConsent(userId: string): Promise<AIConsentSettings> {
@@ -183,10 +176,44 @@ export class InMemoryAIRepository implements AIRepository {
     const out: Array<{ id: string; titleId: string; createdAt: Date }> = [];
     for (const rec of records) {
       const id = randomUUID();
-      this.recommendations.push({ id, ...rec, createdAt: now });
+      this.recommendations.push({
+        id,
+        ...rec,
+        feedback: "NONE",
+        feedbackReason: null,
+        feedbackAt: null,
+        createdAt: now,
+      });
       out.push({ id, titleId: rec.titleId, createdAt: now });
     }
     return out;
+  }
+
+  async listUserRecommendations(
+    userId: string,
+    limit: number,
+  ): Promise<StoredRecommendationRecord[]> {
+    return this.recommendations
+      .filter((r) => r.userId === userId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, limit);
+  }
+
+  async updateRecommendationFeedback(input: {
+    recommendationId: string;
+    userId: string;
+    feedback: RecommendationFeedback;
+    reason?: string | null;
+    now: Date;
+  }): Promise<StoredRecommendationRecord | null> {
+    const row = this.recommendations.find(
+      (r) => r.id === input.recommendationId && r.userId === input.userId,
+    );
+    if (!row) return null;
+    row.feedback = input.feedback;
+    row.feedbackReason = input.feedback === "NONE" ? null : (input.reason ?? null);
+    row.feedbackAt = input.feedback === "NONE" ? null : input.now;
+    return { ...row };
   }
 
   async findEmbeddingRecord(

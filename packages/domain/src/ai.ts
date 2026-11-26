@@ -12,6 +12,39 @@ export type AIIntent =
 
 export type AIMessageRole = "USER" | "ASSISTANT";
 
+export type RecommendationFeedback =
+  | "NONE"
+  | "ACCEPTED"
+  | "LIKED"
+  | "DISMISSED"
+  | "ALREADY_SEEN";
+
+export interface StoredRecommendationRecord {
+  id: string;
+  userId: string;
+  conversationId: string | null;
+  titleId: string;
+  score: number;
+  explanation: string;
+  tradeoffs: string | null;
+  feedback: RecommendationFeedback;
+  feedbackReason: string | null;
+  feedbackAt: Date | null;
+  createdAt: Date;
+}
+
+export interface RecommendationOutcomeStats {
+  totalRecommended: number;
+  acceptedCount: number;
+  likedCount: number;
+  dismissedCount: number;
+  watchedFromAiCount: number;
+  lovedFromAiCount: number;
+  dislikedFromAiCount: number;
+  hitRatePct: number | null;
+  tasteVectorActive: boolean;
+}
+
 export interface AIConsentSettings {
   aiEnabled: boolean;
   allowPrivateDiaryContext: boolean;
@@ -62,6 +95,8 @@ export interface GroundedRecommendation {
   score: number;
   explanation: string;
   tradeoffs: string | null;
+  feedback?: RecommendationFeedback;
+  feedbackReason?: string | null;
   matchesUserSubscription: boolean;
   isGrounded: true;
   createdAt: Date;
@@ -73,6 +108,7 @@ export interface UserTasteDna {
   favoritesCount: number;
   averageRating: number | null;
   topGenres: Array<{ slug: string; name: string; count: number }>;
+  avoidGenres?: Array<{ slug: string; name: string; count: number }>;
   lovedAnchors: Array<{
     id: string;
     title: string;
@@ -81,6 +117,7 @@ export interface UserTasteDna {
     posterUrl: string | null;
   }>;
   dislikedTitles: string[];
+  recommendationStats?: RecommendationOutcomeStats;
   vectorProvider: string;
   aiProvider: string;
   aiModel: string;

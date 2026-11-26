@@ -8,6 +8,7 @@ import {
   AIRecapQuerySchema,
   AIReviewSummaryRequestSchema,
   UpdateAIConsentRequestSchema,
+  UpdateRecommendationFeedbackRequestSchema,
 } from "@cinebridge/contracts";
 import type { createRequireAuthMiddleware } from "../middleware/auth.js";
 
@@ -57,6 +58,18 @@ export function createAIRouter(deps: AIRouterDeps): Router {
     try {
       const profile = await deps.aiUseCase.getTasteProfile(req.principal!);
       res.status(200).json(profile);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Closed-Loop Recommendation Feedback (👍 Liked, Accepted/Watchlisted, 👎 Dismissed, Already Seen)
+  router.post("/v1/ai/recommendations/:id/feedback", deps.requireAuth, async (req, res, next) => {
+    try {
+      const id = UuidParamSchema.parse(req.params.id);
+      const body = UpdateRecommendationFeedbackRequestSchema.parse(req.body);
+      const result = await deps.aiUseCase.recordRecommendationFeedback(req.principal!, id, body);
+      res.status(200).json(result);
     } catch (err) {
       next(err);
     }

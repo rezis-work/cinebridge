@@ -79,8 +79,20 @@ export class LangGraphCinemaConcierge {
       if (inp.topGenres && inp.topGenres.length > 0) {
         lines.push(`Strongest personal genres: ${inp.topGenres.join(", ")}.`);
       }
+      if (inp.avoidGenres && inp.avoidGenres.length > 0) {
+        lines.push(`Genres the user consistently rates low or dismisses (avoid unless explicitly asked): ${inp.avoidGenres.join(", ")}.`);
+      }
       if (inp.dislikedTitles && inp.dislikedTitles.length > 0) {
         lines.push(`Disliked / dropped titles (avoid similar vibes): ${inp.dislikedTitles.join(", ")}.`);
+      }
+      if (inp.aiPicksUserLoved && inp.aiPicksUserLoved.length > 0) {
+        lines.push(`Past AI recommendations that were HITS (user watched & rated 4-5★ or liked): ${inp.aiPicksUserLoved.join(", ")}.`);
+      }
+      if (inp.aiPicksUserDisliked && inp.aiPicksUserDisliked.length > 0) {
+        lines.push(`Past AI recommendations that MISSED (user watched & rated <=2★ or dropped — learn from these misses): ${inp.aiPicksUserDisliked.join(", ")}.`);
+      }
+      if (inp.dismissedTitles && inp.dismissedTitles.length > 0) {
+        lines.push(`Past AI picks user explicitly dismissed ("Not for me"): ${inp.dismissedTitles.join(", ")}.`);
       }
       if (inp.privateDiarySummary) {
         lines.push(`Opt-in cinema diary context: ${inp.privateDiarySummary}.`);

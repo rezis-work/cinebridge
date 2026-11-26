@@ -79,6 +79,25 @@ export class UpstashVectorStoreProvider implements VectorStoreProvider {
     });
   }
 
+  async fetchVectors(
+    ids: string[],
+    namespace = this.defaultNamespace,
+  ): Promise<Map<string, number[]>> {
+    const result = new Map<string, number[]>();
+    if (ids.length === 0) return result;
+    const uniqueIds = [...new Set(ids)].slice(0, 32);
+    return this.executor.execute(async () => {
+      const ns = this.index.namespace(namespace);
+      const records = await ns.fetch(uniqueIds, { includeVectors: true });
+      for (const rec of records) {
+        if (rec && Array.isArray(rec.vector) && rec.vector.length > 0) {
+          result.set(String(rec.id), rec.vector as number[]);
+        }
+      }
+      return result;
+    });
+  }
+
   async delete(ids: string[], namespace = this.defaultNamespace): Promise<void> {
     if (ids.length === 0) return;
     await this.executor.execute(async () => {
@@ -132,6 +151,21 @@ export class InMemoryVectorStoreProvider implements VectorStoreProvider {
     }
 
     return scored.sort((a, b) => b.score - a.score).slice(0, params.topK);
+  }
+
+  async fetchVectors(
+    ids: string[],
+    namespace = "catalog-titles",
+  ): Promise<Map<string, number[]>> {
+    const ns = this.getNs(namespace);
+    const result = new Map<string, number[]>();
+    for (const id of ids) {
+      const item = ns.get(id);
+      if (item && item.vector.length > 0) {
+        result.set(id, item.vector);
+      }
+    }
+    return result;
   }
 
   async delete(ids: string[], namespace = "catalog-titles"): Promise<void> {

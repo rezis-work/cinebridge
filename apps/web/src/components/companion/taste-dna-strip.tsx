@@ -14,6 +14,9 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  Target,
+  ThumbsDown,
+  ThumbsUp,
 } from "lucide-react";
 import { optimizePosterUrl } from "@/lib/api-client";
 import type { ConsentDto, TasteDnaDto } from "./types";
@@ -77,6 +80,12 @@ export function TasteDnaStrip({
                 <Database className="h-3 w-3" aria-hidden="true" />
                 {isUpstashActive ? "Upstash Vector RAG Active" : "Hybrid Taste RAG"}
               </span>
+              {taste?.recommendationStats?.tasteVectorActive && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  Taste Vector Blending
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-400">
               {taste && taste.watchedCount > 0
@@ -125,8 +134,23 @@ export function TasteDnaStrip({
               ) : (
                 <p className="mt-2 text-xs text-slate-500">Rate a few films to unlock top genres.</p>
               )}
+              {taste.avoidGenres && taste.avoidGenres.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-300/80">
+                    Down-weighted:
+                  </span>
+                  {taste.avoidGenres.map((g) => (
+                    <span
+                      key={g.slug}
+                      className="rounded-md border border-rose-400/25 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-200"
+                    >
+                      {g.name}
+                    </span>
+                  ))}
+                </div>
+              )}
               {taste.dislikedTitles.length > 0 && (
-                <p className="mt-2.5 truncate text-[11px] text-slate-500">
+                <p className="mt-2 truncate text-[11px] text-slate-500">
                   Avoiding vibes like:{" "}
                   <span className="text-slate-400">{taste.dislikedTitles.slice(0, 3).join(", ")}</span>
                 </p>
@@ -191,6 +215,53 @@ export function TasteDnaStrip({
                   Favorite or rate films 4★+ so the concierge can anchor picks to films you love.
                 </p>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* AI Learning Loop & Match Accuracy Strip */}
+        {taste?.recommendationStats && (
+          <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#080b12] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-300">
+                <Target className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-white">
+                    AI Match Accuracy Loop
+                  </p>
+                  {taste.recommendationStats.hitRatePct !== null ? (
+                    <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
+                      {taste.recommendationStats.hitRatePct}% Hit Rate
+                    </span>
+                  ) : (
+                    <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                      Calibrating
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {taste.recommendationStats.watchedFromAiCount > 0
+                    ? `${taste.recommendationStats.lovedFromAiCount} of ${taste.recommendationStats.watchedFromAiCount} AI picks you watched were rated 4★+ or favorited.`
+                    : "Tap 👍 / 👎 on picks or rate films you watch — CineBridge blends your Taste Vector automatically."}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 font-semibold text-slate-300">
+                <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
+                {taste.recommendationStats.totalRecommended} suggested
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 font-semibold text-emerald-200">
+                <ThumbsUp className="h-3 w-3" aria-hidden="true" />
+                {taste.recommendationStats.likedCount + taste.recommendationStats.acceptedCount} picked
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2.5 py-1 font-semibold text-rose-200">
+                <ThumbsDown className="h-3 w-3" aria-hidden="true" />
+                {taste.recommendationStats.dismissedCount} filtered
+              </span>
             </div>
           </div>
         )}

@@ -10,12 +10,32 @@ export interface QuotaDto {
   remainingRequests: number;
 }
 
+export type RecommendationFeedback =
+  | "NONE"
+  | "ACCEPTED"
+  | "LIKED"
+  | "DISMISSED"
+  | "ALREADY_SEEN";
+
+export interface RecommendationOutcomeStatsDto {
+  totalRecommended: number;
+  acceptedCount: number;
+  likedCount: number;
+  dismissedCount: number;
+  watchedFromAiCount: number;
+  lovedFromAiCount: number;
+  dislikedFromAiCount: number;
+  hitRatePct: number | null;
+  tasteVectorActive: boolean;
+}
+
 export interface TasteDnaDto {
   watchedCount: number;
   watchlistCount: number;
   favoritesCount: number;
   averageRating: number | null;
   topGenres: Array<{ slug: string; name: string; count: number }>;
+  avoidGenres?: Array<{ slug: string; name: string; count: number }>;
   lovedAnchors: Array<{
     id: string;
     title: string;
@@ -24,6 +44,7 @@ export interface TasteDnaDto {
     posterUrl: string | null;
   }>;
   dislikedTitles: string[];
+  recommendationStats?: RecommendationOutcomeStatsDto;
   vectorProvider: string;
   aiProvider: string;
   aiModel: string;
@@ -41,6 +62,8 @@ export interface GroundedRecDto {
   score: number;
   explanation: string;
   tradeoffs: string | null;
+  feedback?: RecommendationFeedback;
+  feedbackReason?: string | null;
   matchesUserSubscription: boolean;
 }
 

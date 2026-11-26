@@ -22,6 +22,9 @@ import {
   type AITicketOcrSuggestion,
   type AuthenticatedPrincipal,
   type GroundedRecommendation,
+  type RecommendationFeedback,
+  type RecommendationOutcomeStats,
+  type StoredRecommendationRecord,
   type TitleDetail,
   type TitleSummary,
   type UserTasteDna,
@@ -38,6 +41,59 @@ import type { SocialRepository } from "../ports/social.js";
 
 function getUtcDateKey(now: Date): string {
   return now.toISOString().slice(0, 10);
+}
+
+/**
+ * Rocchio relevance-feedback vector blending:
+ *   v_out = normalize(alpha * v_prompt + beta * mean(v_positive) - gamma * mean(v_negative))
+ * Moves the semantic query vector toward movies the user rated 4-5★/liked and away from
+ * 1-2★/dropped/dismissed movies.
+ */
+function blendRocchioVector(
+  promptVec: number[],
+  positiveVecs: number[][],
+  negativeVecs: number[][],
+  weights: { alpha: number; beta: number; gamma: number },
+): number[] {
+  const dim = promptVec.length;
+  if (dim === 0) return promptVec;
+
+  const out = new Array<number>(dim).fill(0);
+  for (let i = 0; i < dim; i++) {
+    out[i] = (promptVec[i] ?? 0) * weights.alpha;
+  }
+
+  if (positiveVecs.length > 0 && weights.beta > 0) {
+    const scale = weights.beta / positiveVecs.length;
+    for (const vec of positiveVecs) {
+      if (vec.length !== dim) continue;
+      for (let i = 0; i < dim; i++) {
+        out[i] = (out[i] ?? 0) + (vec[i] ?? 0) * scale;
+      }
+    }
+  }
+
+  if (negativeVecs.length > 0 && weights.gamma > 0) {
+    const scale = weights.gamma / negativeVecs.length;
+    for (const vec of negativeVecs) {
+      if (vec.length !== dim) continue;
+      for (let i = 0; i < dim; i++) {
+        out[i] = (out[i] ?? 0) - (vec[i] ?? 0) * scale;
+      }
+    }
+  }
+
+  let normSq = 0;
+  for (let i = 0; i < dim; i++) {
+    const val = out[i] ?? 0;
+    normSq += val * val;
+  }
+  const norm = Math.sqrt(normSq);
+  if (norm <= 1e-8) return promptVec;
+  for (let i = 0; i < dim; i++) {
+    out[i] = (out[i] ?? 0) / norm;
+  }
+  return out;
 }
 
 function classifyIntent(
@@ -328,9 +384,98 @@ export class AIMovieCompanionUseCase {
     };
   }
 
+  async recordRecommendationFeedback(
+    principal: AuthenticatedPrincipal,
+    recommendationId: string,
+    input: { feedback: RecommendationFeedback; reason?: string },
+  ): Promise<{
+    recommendation: StoredRecommendationRecord;
+    tasteProfile: UserTasteDna;
+  }> {
+    if (!this.aiRepo.updateRecommendationFeedback) {
+      throw new NotFoundError("Recommendation", recommendationId);
+    }
+    const now = this.clock.now();
+    const updated = await this.aiRepo.updateRecommendationFeedback({
+      recommendationId,
+      userId: principal.userId,
+      feedback: input.feedback,
+      reason: input.reason ?? null,
+      now,
+    });
+    if (!updated) {
+      throw new NotFoundError("Recommendation", recommendationId);
+    }
+
+    const tasteProfile = await this.getTasteProfile(principal);
+    return { recommendation: updated, tasteProfile };
+  }
+
+  private async loadFeedbackLoopSignals(userId: string): Promise<{
+    recs: StoredRecommendationRecord[];
+    dismissedTitleIds: Set<string>;
+    alreadySeenTitleIds: Set<string>;
+    likedOrAcceptedTitleIds: Set<string>;
+    repeatedlyIgnoredTitleIds: Set<string>;
+    dismissedReasonByTitleId: Map<string, string | null>;
+  }> {
+    const recs = this.aiRepo.listUserRecommendations
+      ? await this.aiRepo.listUserRecommendations(userId, 160)
+      : [];
+
+    const dismissedTitleIds = new Set<string>();
+    const alreadySeenTitleIds = new Set<string>();
+    const likedOrAcceptedTitleIds = new Set<string>();
+    const dismissedReasonByTitleId = new Map<string, string | null>();
+    const noneCountByTitleId = new Map<string, number>();
+
+    // recs are newest-first, so latest explicit feedback wins per titleId
+    const latestExplicitByTitle = new Map<string, RecommendationFeedback>();
+    for (const r of recs) {
+      if (r.feedback !== "NONE" && !latestExplicitByTitle.has(r.titleId)) {
+        latestExplicitByTitle.set(r.titleId, r.feedback);
+        if (r.feedback === "DISMISSED") {
+          dismissedTitleIds.add(r.titleId);
+          dismissedReasonByTitleId.set(r.titleId, r.feedbackReason);
+        } else if (r.feedback === "ALREADY_SEEN") {
+          alreadySeenTitleIds.add(r.titleId);
+        } else if (r.feedback === "LIKED" || r.feedback === "ACCEPTED") {
+          likedOrAcceptedTitleIds.add(r.titleId);
+        }
+      } else if (r.feedback === "NONE") {
+        noneCountByTitleId.set(r.titleId, (noneCountByTitleId.get(r.titleId) ?? 0) + 1);
+      }
+    }
+
+    // Fatigue guard: titles recommended 2+ times without any interaction are treated as ignored
+    const repeatedlyIgnoredTitleIds = new Set<string>();
+    for (const [titleId, count] of noneCountByTitleId.entries()) {
+      if (count >= 2 && !latestExplicitByTitle.has(titleId)) {
+        repeatedlyIgnoredTitleIds.add(titleId);
+      }
+    }
+
+    return {
+      recs,
+      dismissedTitleIds,
+      alreadySeenTitleIds,
+      likedOrAcceptedTitleIds,
+      repeatedlyIgnoredTitleIds,
+      dismissedReasonByTitleId,
+    };
+  }
+
   async getTasteProfile(principal: AuthenticatedPrincipal): Promise<UserTasteDna> {
-    const watchEntries = await this.libraryRepo.listAllWatchEntriesForUser(principal.userId);
-    const genreScores = new Map<string, { slug: string; name: string; weight: number; count: number }>();
+    const [watchEntries, feedbackSignals] = await Promise.all([
+      this.libraryRepo.listAllWatchEntriesForUser(principal.userId),
+      this.loadFeedbackLoopSignals(principal.userId),
+    ]);
+
+    const watchByTitleId = new Map(watchEntries.map((e) => [e.titleId, e]));
+    const genreScores = new Map<
+      string,
+      { slug: string; name: string; weight: number; positiveCount: number; negativeCount: number }
+    >();
     let watchedCount = 0;
     let watchlistCount = 0;
     let favoritesCount = 0;
@@ -346,13 +491,32 @@ export class AIMovieCompanionUseCase {
     }> = [];
     const dislikedTitles: string[] = [];
 
+    const adjustGenre = (slug: string, name: string, delta: number) => {
+      const prev = genreScores.get(slug);
+      if (prev) {
+        prev.weight += delta;
+        if (delta > 0) prev.positiveCount += 1;
+        else if (delta < 0) prev.negativeCount += 1;
+      } else {
+        genreScores.set(slug, {
+          slug,
+          name,
+          weight: delta,
+          positiveCount: delta > 0 ? 1 : 0,
+          negativeCount: delta < 0 ? 1 : 0,
+        });
+      }
+    };
+
     for (const entry of watchEntries) {
       if (entry.status === "WATCHED" || entry.status === "REWATCH") watchedCount += 1;
       if (entry.status === "WATCH_LATER") watchlistCount += 1;
       if (entry.isFavorite) favoritesCount += 1;
       if (typeof entry.rating === "number") ratedScores.push(entry.rating);
 
-      const isLoved = entry.isFavorite || (entry.rating !== null && entry.rating !== undefined && entry.rating >= 4.0);
+      const isLoved =
+        entry.isFavorite ||
+        (entry.rating !== null && entry.rating !== undefined && entry.rating >= 4.0);
       const isDisliked =
         entry.status === "DROPPED" ||
         (entry.rating !== null && entry.rating !== undefined && entry.rating <= 2.0);
@@ -370,26 +534,87 @@ export class AIMovieCompanionUseCase {
         dislikedTitles.push(entry.title.canonicalTitle);
       }
 
-      if (entry.isFavorite || entry.status === "WATCHED" || entry.status === "REWATCH") {
+      if (isDisliked) {
+        const penalty =
+          entry.status === "DROPPED" || (entry.rating !== null && entry.rating !== undefined && entry.rating <= 1.5)
+            ? -2.5
+            : -1.5;
+        for (const g of entry.title?.genres ?? []) {
+          adjustGenre(g.slug, g.name, penalty);
+        }
+      } else if (entry.isFavorite || entry.status === "WATCHED" || entry.status === "REWATCH") {
         const w =
           (entry.isFavorite ? 3 : 0) +
           (entry.rating && entry.rating >= 4.5 ? 3 : entry.rating && entry.rating >= 4 ? 2 : 1);
         for (const g of entry.title?.genres ?? []) {
-          const prev = genreScores.get(g.slug);
-          if (prev) {
-            prev.weight += w;
-            prev.count += 1;
-          } else {
-            genreScores.set(g.slug, { slug: g.slug, name: g.name, weight: w, count: 1 });
-          }
+          adjustGenre(g.slug, g.name, w);
         }
       }
     }
 
+    // Closed-Loop AI Recommendation Outcome Metrics (recommendations <-> watch_entries + ratings)
+    const uniqueRecTitleIds = new Set<string>();
+    let acceptedCount = 0;
+    let likedCount = 0;
+    let dismissedCount = 0;
+    let watchedFromAiCount = 0;
+    let lovedFromAiCount = 0;
+    let dislikedFromAiCount = 0;
+
+    for (const r of feedbackSignals.recs) {
+      if (r.feedback === "ACCEPTED") acceptedCount += 1;
+      else if (r.feedback === "LIKED") likedCount += 1;
+      else if (r.feedback === "DISMISSED") dismissedCount += 1;
+
+      if (uniqueRecTitleIds.has(r.titleId)) continue;
+      uniqueRecTitleIds.add(r.titleId);
+
+      const watch = watchByTitleId.get(r.titleId);
+      if (
+        watch &&
+        (watch.status === "WATCHED" || watch.status === "REWATCH" || watch.status === "DROPPED")
+      ) {
+        watchedFromAiCount += 1;
+        const loved =
+          watch.isFavorite ||
+          (watch.rating !== null && watch.rating !== undefined && watch.rating >= 4.0);
+        const disliked =
+          watch.status === "DROPPED" ||
+          (watch.rating !== null && watch.rating !== undefined && watch.rating <= 2.0);
+        if (loved) lovedFromAiCount += 1;
+        else if (disliked) dislikedFromAiCount += 1;
+      }
+    }
+
+    // Apply mild genre adjustments from explicitly liked / dismissed AI recommendations (sample up to 10)
+    const feedbackTitleSample = [
+      ...[...feedbackSignals.likedOrAcceptedTitleIds].slice(0, 6),
+      ...[...feedbackSignals.dismissedTitleIds].slice(0, 6),
+    ];
+    for (const tid of feedbackTitleSample) {
+      if (watchByTitleId.has(tid)) continue; // already weighted from watch history
+      const detail = await this.catalogRepo.getTitleDetailById(tid);
+      if (!detail) continue;
+      if (feedbackSignals.dismissedTitleIds.has(tid)) {
+        const reason = feedbackSignals.dismissedReasonByTitleId.get(tid) ?? "";
+        const penalty = /genre/i.test(reason) ? -1.5 : -0.75;
+        for (const g of detail.genres) adjustGenre(g.slug, g.name, penalty);
+      } else if (feedbackSignals.likedOrAcceptedTitleIds.has(tid)) {
+        for (const g of detail.genres) adjustGenre(g.slug, g.name, 1);
+      }
+    }
+
     const topGenres = [...genreScores.values()]
-      .sort((a, b) => b.weight - a.weight || b.count - a.count)
+      .filter((g) => g.weight > 0)
+      .sort((a, b) => b.weight - a.weight || b.positiveCount - a.positiveCount)
       .slice(0, 6)
-      .map(({ slug, name, count }) => ({ slug, name, count }));
+      .map(({ slug, name, positiveCount }) => ({ slug, name, count: positiveCount }));
+
+    const avoidGenres = [...genreScores.values()]
+      .filter((g) => g.weight <= -1.25)
+      .sort((a, b) => a.weight - b.weight)
+      .slice(0, 4)
+      .map(({ slug, name, negativeCount }) => ({ slug, name, count: negativeCount }));
 
     const lovedAnchors = lovedCandidates
       .sort((a, b) => b.rankWeight - a.rankWeight)
@@ -401,14 +626,39 @@ export class AIMovieCompanionUseCase {
         ? Math.round((ratedScores.reduce((s, r) => s + r, 0) / ratedScores.length) * 100) / 100
         : null;
 
+    const hitRatePct =
+      watchedFromAiCount > 0
+        ? Math.round((lovedFromAiCount / watchedFromAiCount) * 100)
+        : null;
+
+    const hasPositiveTasteSignal =
+      lovedAnchors.length > 0 || feedbackSignals.likedOrAcceptedTitleIds.size > 0;
+    const recommendationStats: RecommendationOutcomeStats = {
+      totalRecommended: uniqueRecTitleIds.size,
+      acceptedCount,
+      likedCount,
+      dismissedCount,
+      watchedFromAiCount,
+      lovedFromAiCount,
+      dislikedFromAiCount,
+      hitRatePct,
+      tasteVectorActive:
+        Boolean(this.vectorStore.fetchVectors) &&
+        (hasPositiveTasteSignal ||
+          dislikedTitles.length > 0 ||
+          feedbackSignals.dismissedTitleIds.size > 0),
+    };
+
     return {
       watchedCount,
       watchlistCount,
       favoritesCount,
       averageRating,
       topGenres,
+      avoidGenres,
       lovedAnchors,
       dislikedTitles: dislikedTitles.slice(0, 6),
+      recommendationStats,
       vectorProvider: this.vectorStore.providerId,
       aiProvider: this.aiProvider.providerId,
       aiModel: this.aiProvider.modelName,
@@ -425,18 +675,52 @@ export class AIMovieCompanionUseCase {
     maxRuntimeMinutes?: number;
     preferredGenreSlugs?: string[];
     excludeTitleIds?: Set<string>;
+    positiveAnchorIds?: string[];
+    negativeAnchorIds?: string[];
+    isSurprisePrompt?: boolean;
+    onTasteVectorApplied?: () => void;
     limit: number;
   }): Promise<Array<{ detail: TitleDetail; vectorScore: number }>> {
     const { yearFrom, yearTo } = parseEraRange(params.era);
     const exclude = params.excludeTitleIds ?? new Set<string>();
     const fetchWindow = Math.min(48, Math.max(params.limit * 2, 20));
 
-    // 1. Semantic retrieval from Upstash Vector (gracefully degrades if vector store is empty/unavailable)
+    // 1. Semantic retrieval from Upstash Vector with Rocchio Taste-Vector Blending
     const vectorScores = new Map<string, number>();
     try {
       const queryEmb = await this.aiProvider.generateEmbedding(params.queryText);
+      let effectiveVector = queryEmb.vector;
+
+      const posIds = (params.positiveAnchorIds ?? []).slice(0, 8);
+      const negIds = (params.negativeAnchorIds ?? []).slice(0, 6);
+
+      if (this.vectorStore.fetchVectors && (posIds.length > 0 || negIds.length > 0)) {
+        try {
+          const fetched = await this.vectorStore.fetchVectors(
+            [...posIds, ...negIds],
+            this.aiConfig.vectorNamespace,
+          );
+          const posVecs = posIds
+            .map((id) => fetched.get(id))
+            .filter((v): v is number[] => Array.isArray(v) && v.length === queryEmb.vector.length);
+          const negVecs = negIds
+            .map((id) => fetched.get(id))
+            .filter((v): v is number[] => Array.isArray(v) && v.length === queryEmb.vector.length);
+
+          if (posVecs.length > 0 || negVecs.length > 0) {
+            const weights = params.isSurprisePrompt
+              ? { alpha: 0.45, beta: 0.6, gamma: 0.28 }
+              : { alpha: 0.72, beta: 0.38, gamma: 0.22 };
+            effectiveVector = blendRocchioVector(queryEmb.vector, posVecs, negVecs, weights);
+            params.onTasteVectorApplied?.();
+          }
+        } catch {
+          // Non-fatal: fall back to raw prompt embedding if fetch fails
+        }
+      }
+
       const vectorHits = await this.vectorStore.query({
-        vector: queryEmb.vector,
+        vector: effectiveVector,
         topK: fetchWindow,
         namespace: this.aiConfig.vectorNamespace,
       });
@@ -573,11 +857,12 @@ export class AIMovieCompanionUseCase {
       );
     }
 
-    // Load user preferences & strictly isolated personal Taste DNA
-    const [account, tasteDna, watchEntries] = await Promise.all([
+    // Load user preferences, personal Taste DNA & closed-loop AI feedback signals
+    const [account, tasteDna, watchEntries, feedbackSignals] = await Promise.all([
       this.userRepo.findAccountById(principal.userId),
       this.getTasteProfile(principal),
       this.libraryRepo.listAllWatchEntriesForUser(principal.userId),
+      this.loadFeedbackLoopSignals(principal.userId),
     ]);
     const countryCode = (input.countryCode ?? account?.preference.countryCode ?? "GE").toUpperCase();
     const userSubs = new Set(
@@ -588,17 +873,94 @@ export class AIMovieCompanionUseCase {
     const excludeWatchedApplied =
       intent !== "IDENTIFY_MOVIE" && (input.excludeWatched ?? true) && !asksForRewatch;
 
-    const watchedTitleIds = new Set<string>();
-    if (excludeWatchedApplied) {
-      for (const entry of watchEntries) {
-        if (entry.status === "WATCHED" || entry.status === "REWATCH" || entry.status === "DROPPED") {
-          watchedTitleIds.add(entry.titleId);
+    const excludedTitleIds = new Set<string>();
+    const positiveAnchorIds: string[] = [];
+    const negativeAnchorIds: string[] = [];
+    const watchByTitleId = new Map(watchEntries.map((e) => [e.titleId, e]));
+
+    for (const entry of watchEntries) {
+      const isLoved =
+        entry.isFavorite ||
+        (entry.rating !== null && entry.rating !== undefined && entry.rating >= 4.0);
+      const isDisliked =
+        entry.status === "DROPPED" ||
+        (entry.rating !== null && entry.rating !== undefined && entry.rating <= 2.0);
+      if (isLoved) positiveAnchorIds.push(entry.titleId);
+      else if (isDisliked) negativeAnchorIds.push(entry.titleId);
+
+      if (
+        excludeWatchedApplied &&
+        (entry.status === "WATCHED" || entry.status === "REWATCH" || entry.status === "DROPPED")
+      ) {
+        excludedTitleIds.add(entry.titleId);
+      }
+    }
+
+    // Closed-loop feedback filtering & anchor updates:
+    // - Never re-recommend explicitly dismissed, already-seen, or repeatedly ignored (2+ times) titles
+    // - Add LIKED/ACCEPTED AI picks to positive taste anchors & DISMISSED picks to negative anchors
+    const aiPicksUserLoved: string[] = [];
+    const aiPicksUserDisliked: string[] = [];
+    const dismissedTitleNames: string[] = [];
+
+    if (intent !== "IDENTIFY_MOVIE") {
+      for (const tid of feedbackSignals.dismissedTitleIds) {
+        excludedTitleIds.add(tid);
+        negativeAnchorIds.push(tid);
+      }
+      if (excludeWatchedApplied) {
+        for (const tid of feedbackSignals.alreadySeenTitleIds) {
+          excludedTitleIds.add(tid);
+        }
+        for (const tid of feedbackSignals.repeatedlyIgnoredTitleIds) {
+          excludedTitleIds.add(tid);
+        }
+      }
+    }
+
+    for (const tid of feedbackSignals.likedOrAcceptedTitleIds) {
+      if (!positiveAnchorIds.includes(tid)) positiveAnchorIds.push(tid);
+    }
+
+    // Resolve names of past AI hits/misses/dismissals for LangGraph reasoning (bounded to small set)
+    const seenFeedbackNames = new Set<string>();
+    for (const r of feedbackSignals.recs) {
+      if (seenFeedbackNames.has(r.titleId)) continue;
+      seenFeedbackNames.add(r.titleId);
+
+      const watch = watchByTitleId.get(r.titleId);
+      if (watch?.title) {
+        const loved =
+          watch.isFavorite ||
+          (watch.rating !== null && watch.rating !== undefined && watch.rating >= 4.0);
+        const disliked =
+          watch.status === "DROPPED" ||
+          (watch.rating !== null && watch.rating !== undefined && watch.rating <= 2.0);
+        if (loved && aiPicksUserLoved.length < 5) {
+          aiPicksUserLoved.push(
+            watch.rating ? `${watch.title.canonicalTitle} (${watch.rating}★)` : watch.title.canonicalTitle,
+          );
+        } else if (disliked && aiPicksUserDisliked.length < 5) {
+          aiPicksUserDisliked.push(
+            watch.rating ? `${watch.title.canonicalTitle} (${watch.rating}★)` : watch.title.canonicalTitle,
+          );
+        }
+      } else if (r.feedback === "LIKED" && aiPicksUserLoved.length < 5) {
+        const d = await this.catalogRepo.getTitleDetailById(r.titleId);
+        if (d) aiPicksUserLoved.push(`${d.canonicalTitle} (liked)`);
+      } else if (r.feedback === "DISMISSED" && dismissedTitleNames.length < 5) {
+        const d = await this.catalogRepo.getTitleDetailById(r.titleId);
+        if (d) {
+          dismissedTitleNames.push(
+            r.feedbackReason ? `${d.canonicalTitle} (${r.feedbackReason})` : d.canonicalTitle,
+          );
         }
       }
     }
 
     const topGenreNames = tasteDna.topGenres.map((g) => g.name);
     const topGenreSlugs = tasteDna.topGenres.map((g) => g.slug);
+    const avoidGenreNames = (tasteDna.avoidGenres ?? []).map((g) => g.name);
     const lovedTitles = tasteDna.lovedAnchors.map((a) =>
       a.rating ? `${a.title} (${a.rating}★)` : a.title,
     );
@@ -639,12 +1001,24 @@ export class AIMovieCompanionUseCase {
       .filter(Boolean)
       .join(" ");
 
+    const isSurprisePrompt =
+      /\bsurprise\b|\banything\b|\btonight\b|\bmy taste\b|\brecommend something\b/i.test(
+        sanitizedPrompt,
+      );
+    let tasteVectorApplied = false;
+
     const retrieved = await this.retrieveGroundedCandidates({
       queryText: searchQuery,
       era: input.era,
       maxRuntimeMinutes: input.maxRuntimeMinutes,
       preferredGenreSlugs: intent === "IDENTIFY_MOVIE" ? undefined : topGenreSlugs,
-      excludeTitleIds: watchedTitleIds,
+      excludeTitleIds: excludedTitleIds,
+      positiveAnchorIds: intent === "IDENTIFY_MOVIE" ? [] : positiveAnchorIds,
+      negativeAnchorIds: intent === "IDENTIFY_MOVIE" ? [] : negativeAnchorIds,
+      isSurprisePrompt,
+      onTasteVectorApplied: () => {
+        tasteVectorApplied = true;
+      },
       limit: 18,
     });
 
@@ -693,6 +1067,10 @@ export class AIMovieCompanionUseCase {
       lovedTitles,
       dislikedTitles: tasteDna.dislikedTitles,
       topGenres: topGenreNames,
+      avoidGenres: avoidGenreNames,
+      aiPicksUserLoved,
+      aiPicksUserDisliked,
+      dismissedTitles: dismissedTitleNames,
       watchedCount: tasteDna.watchedCount,
       excludeWatched: excludeWatchedApplied,
       conversationHistory: recentHistory,
@@ -734,6 +1112,8 @@ export class AIMovieCompanionUseCase {
         score: g.score,
         explanation: g.explanation,
         tradeoffs: g.tradeoffs,
+        feedback: "NONE",
+        feedbackReason: null,
         matchesUserSubscription: subscriptionMatchById.get(detail.id) ?? false,
         isGrounded: true,
         createdAt: now,
@@ -775,6 +1155,7 @@ export class AIMovieCompanionUseCase {
       excludeWatchedApplied,
       pipelineTrace: [
         `rag:${this.vectorStore.providerId}`,
+        ...(tasteVectorApplied ? ["taste_vector_blended"] : []),
         ...(aiResult.pipelineTrace ?? []),
       ],
       providerId: this.aiProvider.providerId,

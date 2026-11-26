@@ -38,6 +38,7 @@ import type {
   OcrDraftDto,
   QuotaDto,
   RecapDto,
+  RecommendationFeedback,
   TasteDnaDto,
 } from "@/components/companion/types";
 import { apiRequest, ApiClientError, optimizePosterUrl } from "@/lib/api-client";
@@ -74,10 +75,11 @@ const SAMPLE_TICKET_TEXT =
 
 function formatTraceStep(step: string): string {
   if (step.startsWith("rag:")) return `RAG ${step.replace("rag:", "")}`;
+  if (step === "taste_vector_blended") return "Taste Vector Blended";
   if (step === "analyze_taste") return "Taste DNA";
   if (step === "langgraph_score_and_select") return "LangGraph Rank";
-  if (step === "grounding_verified") return "100% Grounded";
-  if (step === "rescue_rank") return "Grounding Rescue";
+  if (step.startsWith("grounding_verified")) return "100% Grounded";
+  if (step === "rescue_rank" || step === "self_correct_rescue_rank") return "Grounding Rescue";
   if (step === "local_fallback_rank") return "Taste Ranker";
   return step.replace(/_/g, " ");
 }
@@ -352,7 +354,51 @@ export default function CompanionPage() {
     void sendChatMessage(prompt, { startFresh: turns.length === 0 });
   };
 
-  const handleAddToWatchlist = async (titleId: string, titleName: string) => {
+  const handleRecommendationFeedback = async (
+    recId: string,
+    feedback: RecommendationFeedback,
+    reason?: string,
+  ) => {
+    setError(null);
+    // Optimistically update the recommendation card state across the active thread
+    setTurns((prev) =>
+      prev.map((turn) =>
+        turn.recommendations
+          ? {
+              ...turn,
+              recommendations: turn.recommendations.map((rec) =>
+                rec.id === recId
+                  ? { ...rec, feedback, feedbackReason: feedback === "NONE" ? null : (reason ?? null) }
+                  : rec,
+              ),
+            }
+          : turn,
+      ),
+    );
+    try {
+      const res = await apiRequest<{ tasteProfile?: TasteDnaDto }>(
+        `/v1/ai/recommendations/${recId}/feedback`,
+        {
+          method: "POST",
+          body: JSON.stringify({ feedback, ...(reason ? { reason } : {}) }),
+        },
+      );
+      if (res.tasteProfile) {
+        setTaste(res.tasteProfile);
+      }
+      if (feedback === "LIKED") {
+        setNotice("Saved! Your Taste Vector will lean closer to this vibe.");
+      } else if (feedback === "DISMISSED") {
+        setNotice("Got it — CineBridge AI won't suggest this again and tuned your Taste DNA.");
+      } else if (feedback === "ALREADY_SEEN") {
+        setNotice("Marked already seen — skipped in future unseen recommendations.");
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not record feedback");
+    }
+  };
+
+  const handleAddToWatchlist = async (titleId: string, titleName: string, recId?: string) => {
     setError(null);
     try {
       await apiRequest(`/v1/me/watch-history/${titleId}`, {
@@ -361,6 +407,10 @@ export default function CompanionPage() {
       });
       setWatchlistIds((prev) => new Set(prev).add(titleId));
       setNotice(`Added "${titleName}" to your Watchlist.`);
+      if (recId) {
+        // Silently record ACCEPTED signal so AI learns this recommendation landed
+        void handleRecommendationFeedback(recId, "ACCEPTED");
+      }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not add to watchlist");
     }
@@ -969,6 +1019,7 @@ export default function CompanionPage() {
                                   inWatchlist={watchlistIds.has(rec.titleId)}
                                   onAddToWatchlist={handleAddToWatchlist}
                                   onMoreLikeThis={handleMoreLikeThis}
+                                  onFeedback={handleRecommendationFeedback}
                                 />
                               ))}
                             </div>

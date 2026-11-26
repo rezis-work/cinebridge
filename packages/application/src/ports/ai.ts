@@ -5,7 +5,9 @@ import type {
   AIMessage,
   AIMessageRole,
   EmbeddingRecord,
+  RecommendationFeedback,
   ScreeningFormat,
+  StoredRecommendationRecord,
 } from "@cinebridge/domain";
 
 export interface AIConfig {
@@ -45,6 +47,8 @@ export interface VectorStoreProvider {
     filter?: string;
     namespace?: string;
   }): Promise<VectorQueryResult[]>;
+  /** Fetch stored raw vectors by ID (used for Taste-Vector Rocchio blending). */
+  fetchVectors?(ids: string[], namespace?: string): Promise<Map<string, number[]>>;
   delete(ids: string[], namespace?: string): Promise<void>;
 }
 
@@ -60,6 +64,10 @@ export interface AICompanionRankingInput {
   lovedTitles?: string[];
   dislikedTitles?: string[];
   topGenres?: string[];
+  avoidGenres?: string[];
+  aiPicksUserLoved?: string[];
+  aiPicksUserDisliked?: string[];
+  dismissedTitles?: string[];
   watchedCount?: number;
   excludeWatched?: boolean;
   conversationHistory?: Array<{ role: "USER" | "ASSISTANT"; content: string }>;
@@ -180,6 +188,19 @@ export interface AIRepository {
     }>,
     now: Date,
   ): Promise<Array<{ id: string; titleId: string; createdAt: Date }>>;
+
+  listUserRecommendations?(
+    userId: string,
+    limit: number,
+  ): Promise<StoredRecommendationRecord[]>;
+
+  updateRecommendationFeedback?(input: {
+    recommendationId: string;
+    userId: string;
+    feedback: RecommendationFeedback;
+    reason?: string | null;
+    now: Date;
+  }): Promise<StoredRecommendationRecord | null>;
 
   findEmbeddingRecord(
     targetType: "TITLE" | "REVIEW",

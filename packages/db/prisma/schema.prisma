@@ -1295,21 +1295,33 @@ model AIMessage {
   @@map("ai_messages")
 }
 
+enum RecommendationFeedback {
+  NONE
+  ACCEPTED
+  LIKED
+  DISMISSED
+  ALREADY_SEEN
+}
+
 model Recommendation {
-  id             String   @id @default(uuid()) @db.Uuid
-  userId         String   @map("user_id") @db.Uuid
-  conversationId String?  @map("conversation_id") @db.Uuid
-  titleId        String   @map("title_id") @db.Uuid
+  id             String                 @id @default(uuid()) @db.Uuid
+  userId         String                 @map("user_id") @db.Uuid
+  conversationId String?                @map("conversation_id") @db.Uuid
+  titleId        String                 @map("title_id") @db.Uuid
   score          Float
-  explanation    String   @db.Text
-  tradeoffs      String?  @db.Text
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  explanation    String                 @db.Text
+  tradeoffs      String?                @db.Text
+  feedback       RecommendationFeedback @default(NONE)
+  feedbackReason String?                @map("feedback_reason") @db.VarChar(120)
+  feedbackAt     DateTime?              @map("feedback_at") @db.Timestamptz(6)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
 
   user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   conversation AIConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
   title        Title           @relation(fields: [titleId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, titleId])
   @@index([titleId])
   @@map("recommendations")
 }

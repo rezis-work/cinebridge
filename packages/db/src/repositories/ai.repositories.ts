@@ -8,6 +8,8 @@ import type {
   AIMessage,
   AIMessageRole,
   EmbeddingRecord,
+  RecommendationFeedback,
+  StoredRecommendationRecord,
 } from "@cinebridge/domain";
 import { DB_TYPES } from "../client.js";
 
@@ -246,6 +248,66 @@ export class PrismaAIRepository implements AIRepository {
       saved.push(row);
     }
     return saved;
+  }
+
+  async listUserRecommendations(
+    userId: string,
+    limit: number,
+  ): Promise<StoredRecommendationRecord[]> {
+    const rows = await this.prisma.recommendation.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      userId: r.userId,
+      conversationId: r.conversationId,
+      titleId: r.titleId,
+      score: r.score,
+      explanation: r.explanation,
+      tradeoffs: r.tradeoffs,
+      feedback: r.feedback,
+      feedbackReason: r.feedbackReason,
+      feedbackAt: r.feedbackAt,
+      createdAt: r.createdAt,
+    }));
+  }
+
+  async updateRecommendationFeedback(input: {
+    recommendationId: string;
+    userId: string;
+    feedback: RecommendationFeedback;
+    reason?: string | null;
+    now: Date;
+  }): Promise<StoredRecommendationRecord | null> {
+    const existing = await this.prisma.recommendation.findFirst({
+      where: { id: input.recommendationId, userId: input.userId },
+    });
+    if (!existing) return null;
+
+    const updated = await this.prisma.recommendation.update({
+      where: { id: existing.id },
+      data: {
+        feedback: input.feedback,
+        feedbackReason: input.feedback === "NONE" ? null : (input.reason ?? null),
+        feedbackAt: input.feedback === "NONE" ? null : input.now,
+      },
+    });
+
+    return {
+      id: updated.id,
+      userId: updated.userId,
+      conversationId: updated.conversationId,
+      titleId: updated.titleId,
+      score: updated.score,
+      explanation: updated.explanation,
+      tradeoffs: updated.tradeoffs,
+      feedback: updated.feedback,
+      feedbackReason: updated.feedbackReason,
+      feedbackAt: updated.feedbackAt,
+      createdAt: updated.createdAt,
+    };
   }
 
   async findEmbeddingRecord(

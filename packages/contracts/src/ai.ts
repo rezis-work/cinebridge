@@ -46,6 +46,19 @@ export const AIReviewSummaryRequestSchema = z.object({
   spoilerSafe: z.boolean().default(true),
 });
 
+export const RecommendationFeedbackSchema = z.enum([
+  "NONE",
+  "ACCEPTED",
+  "LIKED",
+  "DISMISSED",
+  "ALREADY_SEEN",
+]);
+
+export const UpdateRecommendationFeedbackRequestSchema = z.object({
+  feedback: RecommendationFeedbackSchema,
+  reason: z.string().trim().max(120).optional(),
+});
+
 export const AIRecapQuerySchema = z.object({
   year: z.coerce.number().int().min(1990).max(2100).default(2026),
   includePrivateDiary: z
