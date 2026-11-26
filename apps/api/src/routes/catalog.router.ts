@@ -324,6 +324,42 @@ export function createCatalogRouter(deps: CatalogRouterDeps): Router {
     }
   });
 
+  router.get("/v1/calendar/feed", async (req, res, next) => {
+    try {
+      const now = new Date();
+      const query = z
+        .object({
+          year: z.coerce.number().int().min(1990).max(2100).default(now.getUTCFullYear()),
+          month: z.coerce.number().int().min(1).max(12).default(now.getUTCMonth() + 1),
+        })
+        .parse(req.query);
+
+      const feed = await deps.getUpcomingEpisodesUseCase.getCalendarFeed(query);
+      res.status(200).json({
+        year: feed.year,
+        month: feed.month,
+        monthReleases: feed.monthReleases,
+        upcomingReleases: feed.upcomingReleases,
+        anniversaries: feed.anniversaries,
+        episodes: feed.episodes.map((entry) => ({
+          seasonNumber: entry.seasonNumber,
+          episode: {
+            id: entry.episode.id,
+            episodeNumber: entry.episode.episodeNumber,
+            name: entry.episode.name,
+            overview: entry.episode.overview,
+            airDate: entry.episode.airDate ? entry.episode.airDate.toISOString() : null,
+            runtimeMinutes: entry.episode.runtimeMinutes,
+            isSpecial: entry.episode.isSpecial,
+          },
+          series: entry.series,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get("/v1/series/:id/seasons", async (req, res, next) => {
     try {
       const id = UuidParamSchema.parse(req.params.id);

@@ -553,6 +553,32 @@ export class GetUpcomingEpisodesUseCase {
       items,
     };
   }
+
+  async getCalendarFeed(params: { year: number; month: number }) {
+    const now = this.clock.now();
+    if (this.catalogRepo.getCalendarFeed) {
+      return this.catalogRepo.getCalendarFeed({
+        year: params.year,
+        month: params.month,
+        now,
+      });
+    }
+    const monthStart = new Date(Date.UTC(params.year, params.month - 1, 1));
+    const monthEnd = new Date(Date.UTC(params.year, params.month, 0, 23, 59, 59, 999));
+    const episodes = await this.catalogRepo.getUpcomingEpisodes({
+      fromDate: monthStart < now ? monthStart : now,
+      toDate: monthEnd > now ? monthEnd : new Date(now.getTime() + 60 * 86_400_000),
+      limit: 60,
+    });
+    return {
+      year: params.year,
+      month: params.month,
+      monthReleases: [],
+      upcomingReleases: [],
+      episodes,
+      anniversaries: [],
+    };
+  }
 }
 
 @injectable()

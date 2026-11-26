@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { inject, injectable } from "inversify";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type {
+  CalendarFeedResult,
+  CalendarReleaseItem,
   CatalogFacets,
   CatalogRepository,
   CatalogSearchPage,
@@ -1140,6 +1142,103 @@ export class PrismaCatalogRepository implements CatalogRepository {
         networkName: row.title.networkName,
       },
     }));
+  }
+
+  async getCalendarFeed(params: {
+    year: number;
+    month: number;
+    now: Date;
+  }): Promise<CalendarFeedResult> {
+    const { year, month, now } = params;
+    const monthStart = new Date(Date.UTC(year, month - 1, 1));
+    const monthEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+    const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const upcomingEnd = new Date(todayStart.getTime() + 180 * 86_400_000);
+    const epFrom = monthStart < todayStart ? monthStart : todayStart;
+    const epTo = monthEnd > upcomingEnd ? monthEnd : new Date(todayStart.getTime() + 60 * 86_400_000);
+
+    const titleSelect = {
+      id: true,
+      canonicalTitle: true,
+      type: true,
+      releaseDate: true,
+      releaseYear: true,
+      runtimeMinutes: true,
+      popularityScore: true,
+      genres: { include: { genre: { select: { name: true } } } },
+      mediaAssets: {
+        where: { kind: "POSTER" as const },
+        take: 1,
+        select: { sourceUrl: true },
+      },
+    };
+
+    const [monthRows, upcomingRows, episodes, anniversaryCandidates] = await Promise.all([
+      this.prisma.title.findMany({
+        where: {
+          isTombstoned: false,
+          releaseDate: { gte: monthStart, lte: monthEnd },
+        },
+        select: titleSelect,
+        orderBy: [{ releaseDate: "asc" }, { popularityScore: "desc" }],
+        take: 60,
+      }),
+      this.prisma.title.findMany({
+        where: {
+          isTombstoned: false,
+          releaseDate: { gte: todayStart, lte: upcomingEnd },
+        },
+        select: titleSelect,
+        orderBy: [{ releaseDate: "asc" }, { popularityScore: "desc" }],
+        take: 24,
+      }),
+      this.getUpcomingEpisodes({ fromDate: epFrom, toDate: epTo, limit: 80 }),
+      this.prisma.title.findMany({
+        where: {
+          isTombstoned: false,
+          releaseDate: { not: null },
+        },
+        select: titleSelect,
+        orderBy: { popularityScore: "desc" },
+        take: 500,
+      }),
+    ]);
+
+    const mapRelease = (
+      row: (typeof monthRows)[number],
+      yearsAgo?: number,
+    ): CalendarReleaseItem => ({
+      id: row.id,
+      canonicalTitle: row.canonicalTitle,
+      type: row.type,
+      releaseDate: row.releaseDate!.toISOString(),
+      releaseYear: row.releaseYear,
+      runtimeMinutes: row.runtimeMinutes,
+      posterUrl: row.mediaAssets[0]?.sourceUrl ?? null,
+      genres: row.genres.map((g) => g.genre.name),
+      popularityScore: row.popularityScore,
+      dayOfMonth: row.releaseDate!.getUTCDate(),
+      ...(yearsAgo !== undefined ? { yearsAgo } : {}),
+    });
+
+    const anniversaries = anniversaryCandidates
+      .filter((row) => {
+        if (!row.releaseDate) return false;
+        const m = row.releaseDate.getUTCMonth() + 1;
+        const y = row.releaseDate.getUTCFullYear();
+        return m === month && y < year;
+      })
+      .slice(0, 36)
+      .map((row) => mapRelease(row, year - row.releaseDate!.getUTCFullYear()));
+
+    return {
+      year,
+      month,
+      monthReleases: monthRows.map((r) => mapRelease(r)),
+      upcomingReleases: upcomingRows.map((r) => mapRelease(r)),
+      episodes,
+      anniversaries,
+    };
   }
 
   async tombstoneByProvider(provider: string, reason: string, now: Date): Promise<number> {

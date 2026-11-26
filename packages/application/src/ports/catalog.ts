@@ -76,6 +76,29 @@ export interface UpcomingEpisodeItem {
   };
 }
 
+export interface CalendarReleaseItem {
+  id: string;
+  canonicalTitle: string;
+  type: TitleType;
+  releaseDate: string;
+  releaseYear: number | null;
+  runtimeMinutes: number | null;
+  posterUrl: string | null;
+  genres: string[];
+  popularityScore: number;
+  dayOfMonth: number;
+  yearsAgo?: number;
+}
+
+export interface CalendarFeedResult {
+  year: number;
+  month: number;
+  monthReleases: CalendarReleaseItem[];
+  upcomingReleases: CalendarReleaseItem[];
+  episodes: UpcomingEpisodeItem[];
+  anniversaries: CalendarReleaseItem[];
+}
+
 export interface UpsertCatalogTitleResult {
   titleId: string;
   action: "created" | "updated";
@@ -148,6 +171,11 @@ export interface CatalogRepository {
     toDate: Date;
     limit: number;
   }): Promise<UpcomingEpisodeItem[]>;
+  getCalendarFeed?(params: {
+    year: number;
+    month: number;
+    now: Date;
+  }): Promise<CalendarFeedResult>;
   tombstoneByProvider(provider: string, reason: string, now: Date): Promise<number>;
 }
 
