@@ -11,6 +11,13 @@ export type OutingStatus = "PLANNING" | "CONFIRMED" | "COMPLETED" | "CANCELED";
 export type OutingRsvpStatus = "GOING" | "MAYBE" | "DECLINED" | "INVITED";
 export type OutingPollKind = "DATE" | "VENUE" | "TITLE";
 
+export interface CommunityTitlePreview {
+  id: string;
+  canonicalTitle: string;
+  releaseYear: number | null;
+  posterUrl: string | null;
+}
+
 export interface Club {
   id: string;
   name: string;
@@ -21,6 +28,8 @@ export interface Club {
   focusGenres: string[];
   isArchived: boolean;
   memberCount: number;
+  discussionCount?: number;
+  outingCount?: number;
   viewerRole: ClubMemberRole | null;
   createdAt: Date;
   updatedAt: Date;
@@ -47,6 +56,7 @@ export interface ClubDiscussion {
   scheduledFor: Date | null;
   containsSpoilers: boolean;
   author?: { userId: string; username: string; displayName: string };
+  title?: CommunityTitlePreview | null;
   createdAt: Date;
 }
 
@@ -82,8 +92,11 @@ export interface OutingMember {
 export interface Outing {
   id: string;
   clubId: string | null;
+  clubName?: string | null;
   hostUserId: string;
+  host?: { userId: string; username: string; displayName: string };
   titleId: string | null;
+  title?: CommunityTitlePreview | null;
   name: string;
   description: string | null;
   venueShortlist: string[];

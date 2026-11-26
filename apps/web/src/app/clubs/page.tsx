@@ -1,79 +1,70 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { Award, CalendarClock, Plus, Users, Vote } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  CalendarClock,
+  CheckCircle2,
+  Flame,
+  Plus,
+  Search,
+  Sparkles,
+  Trophy,
+  Users,
+} from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
-import { Badge } from "@/components/ui";
+import { ClubCard } from "@/components/clubs/club-card";
+import { CreateClubModal } from "@/components/clubs/create-club-modal";
+import { CreateOutingModal } from "@/components/clubs/create-outing-modal";
+import { OutingCard } from "@/components/clubs/outing-card";
+import { TrophyCase } from "@/components/clubs/trophy-case";
+import type { ClubDto, MilestonesDto, OutingDto } from "@/components/clubs/types";
 import { apiRequest, ApiClientError } from "@/lib/api-client";
 import { t } from "@/lib/i18n";
 
-interface ClubDto {
-  id: string;
-  name: string;
-  description: string | null;
-  visibility: string;
-  focusGenres: string[];
-  memberCount: number;
-  viewerRole: string | null;
-}
-
-interface OutingDto {
-  id: string;
-  name: string;
-  status: string;
-  legalWatchMode: string;
-  confirmedVenue: string | null;
-  confirmedDate: string | null;
-  venueShortlist: string[];
-  polls: Array<{
-    id: string;
-    question: string;
-    options: Array<{ index: number; label: string; votes: number }>;
-    viewerVoteIndex: number | null;
-  }>;
-  members: Array<{ userId: string; rsvpStatus: string }>;
-}
-
-interface MilestonesDto {
-  currentMonthlyStreak: number;
-  earnedCount: number;
-  badges: Array<{
-    code: string;
-    nameEn: string;
-    nameKa: string;
-    descriptionEn: string;
-    descriptionKa: string;
-    earned: boolean;
-    progress: number;
-    target: number;
-  }>;
-}
+type HubTab = "all" | "nights" | "clubs" | "trophies";
 
 export default function ClubsPage() {
-  const { account, locale } = useAuth();
+  const { account, locale, country } = useAuth();
+  const [tab, setTab] = useState<HubTab>("all");
   const [clubs, setClubs] = useState<ClubDto[]>([]);
   const [outings, setOutings] = useState<OutingDto[]>([]);
   const [milestones, setMilestones] = useState<MilestonesDto | null>(null);
-  const [clubName, setClubName] = useState("");
-  const [outingName, setOutingName] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Filters
+  const [clubSearch, setClubSearch] = useState("");
+  const [clubGenre, setClubGenre] = useState("ALL");
+  const [myClubsOnly, setMyClubsOnly] = useState(false);
+  const [outingFilter, setOutingFilter] = useState<"ALL" | "PLANNING" | "CONFIRMED">("ALL");
+
+  // Modals
+  const [showCreateClub, setShowCreateClub] = useState(false);
+  const [showCreateOuting, setShowCreateOuting] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
     try {
       const clubRes = await apiRequest<{ items: ClubDto[] }>("/v1/clubs");
-      setClubs(clubRes.items);
+      setClubs(clubRes.items ?? []);
 
       if (account) {
         const [outRes, mileRes] = await Promise.all([
           apiRequest<{ items: OutingDto[] }>("/v1/outings"),
           apiRequest<MilestonesDto>("/v1/me/milestones"),
         ]);
-        setOutings(outRes.items);
+        setOutings(outRes.items ?? []);
         setMilestones(mileRes);
+      } else {
+        setOutings([]);
+        setMilestones(null);
       }
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Failed to load clubs & outings");
+      setError(err instanceof ApiClientError ? err.message : "Failed to load clubs & nights");
+    } finally {
+      setLoading(false);
     }
   }, [account]);
 
@@ -81,287 +72,403 @@ export default function ClubsPage() {
     void load();
   }, [load]);
 
-  const handleCreateClub = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clubName.trim()) return;
+  const handleJoinClub = async (clubId: string) => {
     setError(null);
     try {
-      await apiRequest("/v1/clubs", {
-        method: "POST",
-        body: JSON.stringify({
-          name: clubName.trim(),
-          visibility: "PUBLIC",
-          focusGenres: ["Cinema"],
-        }),
-      });
-      setClubName("");
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not create club");
-    }
-  };
-
-  const handleJoinClub = async (clubId: string) => {
-    try {
       await apiRequest(`/v1/clubs/${clubId}/join`, { method: "POST" });
+      setNotice("Joined film club! Open the lounge to join discussions & movie nights.");
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not join club");
     }
   };
 
-  const handleCreateOuting = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!outingName.trim()) return;
+  const handleLeaveClub = async (clubId: string) => {
     setError(null);
     try {
-      const created = await apiRequest<OutingDto>("/v1/outings", {
-        method: "POST",
-        body: JSON.stringify({
-          name: outingName.trim(),
-          venueShortlist: ["Cavea Galleria", "Amirani Cinema"],
-          proposedDates: ["Friday 20:00", "Saturday 19:30"],
-          legalWatchMode: "IN_THEATER",
-        }),
-      });
-      await apiRequest(`/v1/outings/${created.id}/polls`, {
-        method: "POST",
-        body: JSON.stringify({
-          question: locale === "ka" ? "რომელი კინოთეატრი?" : "Which cinema venue?",
-          kind: "VENUE",
-          options: ["Cavea Galleria", "Amirani Cinema"],
-        }),
-      });
-      setOutingName("");
+      await apiRequest(`/v1/clubs/${clubId}/leave`, { method: "DELETE" });
+      setNotice("Left film club.");
       await load();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not create outing");
+      setError(err instanceof ApiClientError ? err.message : "Could not leave club");
     }
   };
 
-  const handleVote = async (outingId: string, pollId: string, optionIndex: number) => {
-    try {
-      await apiRequest(`/v1/outings/${outingId}/polls/${pollId}/vote`, {
-        method: "POST",
-        body: JSON.stringify({ optionIndex }),
-      });
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Vote failed");
+  const allClubGenres = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of clubs) {
+      for (const g of c.focusGenres) set.add(g);
     }
-  };
+    return ["ALL", ...Array.from(set).sort()];
+  }, [clubs]);
 
-  const handleRsvp = async (outingId: string, rsvpStatus: "GOING" | "MAYBE") => {
-    try {
-      await apiRequest(`/v1/outings/${outingId}/rsvp`, {
-        method: "POST",
-        body: JSON.stringify({ rsvpStatus }),
-      });
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "RSVP failed");
-    }
-  };
+  const filteredClubs = useMemo(() => {
+    const q = clubSearch.trim().toLowerCase();
+    return clubs.filter((c) => {
+      if (myClubsOnly && !c.viewerRole) return false;
+      if (clubGenre !== "ALL" && !c.focusGenres.includes(clubGenre)) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.description?.toLowerCase().includes(q) ?? false) ||
+        c.focusGenres.some((g) => g.toLowerCase().includes(q))
+      );
+    });
+  }, [clubs, clubSearch, clubGenre, myClubsOnly]);
+
+  const filteredOutings = useMemo(() => {
+    if (outingFilter === "ALL") return outings;
+    return outings.filter((o) => o.status === outingFilter);
+  }, [outings, outingFilter]);
+
+  const confirmedCount = outings.filter((o) => o.status === "CONFIRMED").length;
+  const myClubCount = clubs.filter((c) => Boolean(c.viewerRole)).length;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div>
-        <div className="flex items-center gap-2">
-          <Users className="h-6 w-6 text-amber-400" aria-hidden="true" />
-          <h1 className="text-2xl font-bold text-white">{t(locale, "clubs.title")}</h1>
-        </div>
-        <p className="mt-1 text-sm text-slate-400">{t(locale, "clubs.subtitle")}</p>
-      </div>
+    <div className="mx-auto max-w-6xl space-y-6 pb-8">
+      {/* Hero Banner */}
+      <header className="relative overflow-hidden rounded-3xl border border-amber-400/20 bg-[#0d111b] p-5 sm:p-7">
+        <div
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_75%_90%_at_95%_0%,rgba(245,184,65,0.16),transparent_60%),radial-gradient(ellipse_55%_90%_at_0%_100%,rgba(45,212,191,0.08),transparent_60%)]"
+          aria-hidden="true"
+        />
 
+        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              Social Cinema Studio
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+              {t(locale, "clubs.title")}
+            </h1>
+            <p className="max-w-xl text-xs text-slate-400 sm:text-sm">
+              {t(locale, "clubs.subtitle")} Plan cinema outings, vote on movies &amp; venues, lock
+              in Group Screening Passes, and host spoiler-safe club watch-alongs.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {account ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateOuting(true)}
+                  className="inline-flex items-center gap-1.5 rounded-2xl bg-amber-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300"
+                >
+                  <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                  Plan Movie Night
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateClub(true)}
+                  className="inline-flex items-center gap-1.5 rounded-2xl border border-white/15 bg-[#080b12] px-4 py-2.5 text-xs font-extrabold text-white transition hover:border-amber-400/50 hover:text-amber-200"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Start Film Club
+                </button>
+              </>
+            ) : (
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-2 rounded-2xl bg-amber-400 px-5 py-2.5 text-xs font-extrabold text-slate-950"
+              >
+                Sign in to Host &amp; Join
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {/* Quick Stats Strip */}
+        <div className="relative mt-5 grid grid-cols-2 gap-3 border-t border-white/10 pt-4 sm:grid-cols-4">
+          <div className="rounded-2xl border border-white/10 bg-[#080b12] p-3">
+            <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-slate-400">
+              <Users className="h-3 w-3 text-amber-300" aria-hidden="true" />
+              Film Clubs
+            </p>
+            <p className="mt-1 text-xl font-extrabold text-white">
+              {clubs.length}{" "}
+              {myClubCount > 0 && (
+                <span className="text-xs font-semibold text-teal-300">({myClubCount} joined)</span>
+              )}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-[#080b12] p-3">
+            <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-slate-400">
+              <CalendarClock className="h-3 w-3 text-teal-300" aria-hidden="true" />
+              Movie Nights
+            </p>
+            <p className="mt-1 text-xl font-extrabold text-white">{outings.length}</p>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-[#080b12] p-3">
+            <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-slate-400">
+              <CheckCircle2 className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+              Confirmed Passes
+            </p>
+            <p className="mt-1 text-xl font-extrabold text-white">{confirmedCount}</p>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-[#080b12] p-3">
+            <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-slate-400">
+              <Flame className="h-3 w-3 text-orange-400" aria-hidden="true" />
+              Streak &amp; Badges
+            </p>
+            <p className="mt-1 text-xl font-extrabold text-white">
+              {milestones ? `${milestones.earnedCount}/${milestones.badges.length}` : "—"}
+            </p>
+          </div>
+        </div>
+      </header>
+
+      {/* Alerts */}
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-950/40 p-3 text-sm text-rose-200"
+          className="rounded-2xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-xs font-medium text-rose-200"
         >
           {error}
         </div>
       )}
+      {notice && (
+        <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/35 px-4 py-3 text-xs font-medium text-emerald-200">
+          {notice}
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#111521] p-5">
-          <h2 className="text-base font-semibold text-white">Film Clubs ({clubs.length})</h2>
-          {account && (
-            <form onSubmit={(e) => void handleCreateClub(e)} className="flex gap-2">
-              <input
-                type="text"
-                value={clubName}
-                onChange={(e) => setClubName(e.target.value)}
-                placeholder={locale === "ka" ? "კლუბის სახელი..." : "New film club name..."}
-                className="flex-1 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                required
-              />
+      {/* Navigation Tabs */}
+      <nav aria-label="Clubs hub views" className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+        {(
+          [
+            ["all", "Everything", Sparkles],
+            ["nights", `Movie Nights (${outings.length})`, CalendarClock],
+            ["clubs", `Film Clubs (${clubs.length})`, Users],
+            ["trophies", "Trophy Case", Trophy],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`inline-flex shrink-0 items-center gap-2 rounded-2xl px-4 py-2 text-xs font-extrabold transition ${
+              tab === id
+                ? "bg-amber-400 text-slate-950"
+                : "border border-white/10 bg-[#0d111b] text-slate-300 hover:border-amber-400/40 hover:text-white"
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {/* ================================================================
+          SECTION 1: MOVIE NIGHT OUTINGS & GROUP SCREENING PASSES
+         ================================================================ */}
+      {(tab === "all" || tab === "nights") && (
+        <section className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-lg font-extrabold text-white">
+                Movie Night Outings &amp; Live Polls
+              </h2>
+              <p className="text-xs text-slate-400">
+                Vote on movies, cinemas &amp; showtimes — then lock in your Gold Screening Pass.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(["ALL", "PLANNING", "CONFIRMED"] as const).map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => setOutingFilter(status)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    outingFilter === status
+                      ? "bg-amber-400 text-slate-950"
+                      : "border border-white/10 bg-[#0d111b] text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {status === "ALL" ? "All Nights" : status === "PLANNING" ? "Voting" : "Confirmed"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!account ? (
+            <div className="rounded-3xl border border-dashed border-white/15 bg-[#0d111b] p-8 text-center">
+              <CalendarClock className="mx-auto h-8 w-8 text-amber-300/70" aria-hidden="true" />
+              <p className="mt-2 text-sm font-bold text-white">
+                Sign in to plan Movie Nights &amp; vote with friends
+              </p>
+              <Link
+                href="/login"
+                className="mt-3 inline-block rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950"
+              >
+                Sign in
+              </Link>
+            </div>
+          ) : loading ? (
+            <div className="rounded-3xl border border-white/10 bg-[#0d111b] p-8 text-center text-xs text-slate-400">
+              Loading movie nights...
+            </div>
+          ) : filteredOutings.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-white/15 bg-[#0d111b] p-8 text-center">
+              <CalendarClock className="mx-auto h-9 w-9 text-amber-300/70" aria-hidden="true" />
+              <p className="mt-2 text-sm font-extrabold text-white">No movie nights here yet</p>
+              <p className="mt-1 text-xs text-slate-400">
+                Launch an IMAX outing, streaming night, or AI-curated group vote in 30 seconds.
+              </p>
               <button
-                type="submit"
-                className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+                type="button"
+                onClick={() => setShowCreateOuting(true)}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                {t(locale, "clubs.createClub")}
+                Plan Your First Movie Night
               </button>
-            </form>
-          )}
-
-          <ul className="space-y-2 text-xs">
-            {clubs.map((club) => (
-              <li
-                key={club.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3"
-              >
-                <div>
-                  <p className="font-semibold text-white">{club.name}</p>
-                  <p className="mt-0.5 text-slate-400">
-                    {club.memberCount} member(s) • {club.visibility}
-                  </p>
-                </div>
-                {club.viewerRole ? (
-                  <Badge variant="emerald">{t(locale, "clubs.joined")}</Badge>
-                ) : (
-                  account && (
-                    <button
-                      type="button"
-                      onClick={() => void handleJoinClub(club.id)}
-                      className="rounded-lg border border-amber-400/50 px-2.5 py-1 font-medium text-amber-300"
-                    >
-                      {t(locale, "clubs.join")}
-                    </button>
-                  )
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#111521] p-5">
-          <div className="flex items-center gap-2">
-            <CalendarClock className="h-4 w-4 text-amber-400" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-white">
-              Movie Night Outings ({outings.length})
-            </h2>
-          </div>
-
-          {account && (
-            <form onSubmit={(e) => void handleCreateOuting(e)} className="flex gap-2">
-              <input
-                type="text"
-                value={outingName}
-                onChange={(e) => setOutingName(e.target.value)}
-                placeholder={locale === "ka" ? "კინოსაღამოს სახელი..." : "Friday IMAX Night..."}
-                className="flex-1 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                required
-              />
-              <button
-                type="submit"
-                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
-              >
-                {t(locale, "clubs.planOuting")}
-              </button>
-            </form>
-          )}
-
-          <div className="space-y-3 text-xs">
-            {outings.map((outing) => (
-              <div
-                key={outing.id}
-                className="space-y-2 rounded-xl border border-slate-800 bg-slate-950 p-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-white">{outing.name}</span>
-                  <div className="flex gap-1.5">
-                    <Badge variant="gold">{outing.status}</Badge>
-                    <Badge variant="slate">{outing.legalWatchMode}</Badge>
-                  </div>
-                </div>
-
-                {outing.polls.map((poll) => (
-                  <div key={poll.id} className="space-y-1.5 rounded-lg border border-slate-800 p-2">
-                    <div className="flex items-center gap-1 font-medium text-slate-200">
-                      <Vote className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                      {poll.question}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {poll.options.map((opt) => (
-                        <button
-                          key={opt.index}
-                          type="button"
-                          onClick={() => void handleVote(outing.id, poll.id, opt.index)}
-                          className={`rounded-md border px-2 py-1 text-xs ${
-                            poll.viewerVoteIndex === opt.index
-                              ? "border-amber-400 bg-amber-500/20 text-amber-200"
-                              : "border-slate-700 text-slate-300 hover:border-slate-500"
-                          }`}
-                        >
-                          {opt.label} ({opt.votes})
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-
-                {account && (
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => void handleRsvp(outing.id, "GOING")}
-                      className="rounded-md bg-emerald-500/20 px-2.5 py-1 text-emerald-300"
-                    >
-                      {t(locale, "clubs.rsvpGoing")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleRsvp(outing.id, "MAYBE")}
-                      className="rounded-md border border-slate-700 px-2.5 py-1 text-slate-300"
-                    >
-                      {t(locale, "clubs.rsvpMaybe")}
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      </div>
-
-      {milestones && (
-        <section className="rounded-2xl border border-slate-800 bg-[#111521] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Award className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <h2 className="text-base font-semibold text-white">
-                {t(locale, "clubs.milestones")} ({milestones.earnedCount} / {milestones.badges.length})
-              </h2>
             </div>
-            <Badge variant="slate">Active months: {milestones.currentMonthlyStreak}</Badge>
-          </div>
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {milestones.badges.map((b) => (
-              <div
-                key={b.code}
-                className={`rounded-xl border p-3 text-xs ${
-                  b.earned
-                    ? "border-amber-400/50 bg-amber-950/20"
-                    : "border-slate-800 bg-slate-950"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-white">
-                    {locale === "ka" ? b.nameKa : b.nameEn}
-                  </span>
-                  <Badge variant={b.earned ? "emerald" : "slate"}>
-                    {b.progress}/{b.target}
-                  </Badge>
-                </div>
-                <p className="mt-1 text-slate-400">
-                  {locale === "ka" ? b.descriptionKa : b.descriptionEn}
-                </p>
-              </div>
-            ))}
-          </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredOutings.map((outing) => (
+                <OutingCard
+                  key={outing.id}
+                  outing={outing}
+                  currentUserId={account.user.id}
+                  countryCode={country}
+                  onRefresh={load}
+                />
+              ))}
+            </div>
+          )}
         </section>
       )}
+
+      {/* ================================================================
+          SECTION 2: FILM CLUBS DIRECTORY
+         ================================================================ */}
+      {(tab === "all" || tab === "clubs") && (
+        <section className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-lg font-extrabold text-white">Film Clubs Directory</h2>
+              <p className="text-xs text-slate-400">
+                Join curated societies for spoiler-safe watch-alongs and club-hosted screenings.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={clubSearch}
+                  onChange={(e) => setClubSearch(e.target.value)}
+                  placeholder="Search clubs..."
+                  className="rounded-xl border border-white/15 bg-[#0d111b] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500"
+                />
+              </div>
+
+              {account && (
+                <button
+                  type="button"
+                  onClick={() => setMyClubsOnly((v) => !v)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                    myClubsOnly
+                      ? "border-amber-400 bg-amber-500/15 text-amber-200"
+                      : "border-white/10 bg-[#0d111b] text-slate-300"
+                  }`}
+                >
+                  My Clubs ({myClubCount})
+                </button>
+              )}
+            </div>
+          </div>
+
+          {allClubGenres.length > 2 && (
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+              {allClubGenres.map((genre) => (
+                <button
+                  key={genre}
+                  type="button"
+                  onClick={() => setClubGenre(genre)}
+                  className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                    clubGenre === genre
+                      ? "border-amber-400 bg-amber-400 text-slate-950"
+                      : "border-white/10 bg-[#0d111b] text-slate-300 hover:border-amber-400/40"
+                  }`}
+                >
+                  {genre === "ALL" ? "All Genres" : genre}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {filteredClubs.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-white/15 bg-[#0d111b] p-8 text-center">
+              <Users className="mx-auto h-9 w-9 text-amber-300/70" aria-hidden="true" />
+              <p className="mt-2 text-sm font-extrabold text-white">No matching film clubs</p>
+              <p className="mt-1 text-xs text-slate-400">
+                Try clearing filters or launch your own society!
+              </p>
+              {account && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateClub(true)}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Start a Film Club
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {filteredClubs.map((club) => (
+                <ClubCard
+                  key={club.id}
+                  club={club}
+                  signedIn={Boolean(account)}
+                  onJoin={handleJoinClub}
+                  onLeave={handleLeaveClub}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ================================================================
+          SECTION 3: BILINGUAL CINEPHILE TROPHY CASE
+         ================================================================ */}
+      {(tab === "all" || tab === "trophies") && milestones && (
+        <TrophyCase milestones={milestones} locale={locale} />
+      )}
+
+      {/* Modals */}
+      <CreateClubModal
+        open={showCreateClub}
+        onClose={() => setShowCreateClub(false)}
+        onCreated={(created) => {
+          setNotice(`Film club "${created.name}" created!`);
+          void load();
+        }}
+      />
+
+      <CreateOutingModal
+        open={showCreateOuting}
+        clubs={clubs}
+        countryCode={country}
+        onClose={() => setShowCreateOuting(false)}
+        onCreated={() => {
+          setNotice("Movie night launched! Share with your club to start voting.");
+          void load();
+        }}
+      />
     </div>
   );
 }

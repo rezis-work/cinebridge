@@ -7,6 +7,7 @@ import type {
   ClubMember,
   ClubMemberRole,
   ClubVisibility,
+  CommunityTitlePreview,
   Outing,
   OutingLegalWatchMode,
   OutingMember,
@@ -15,6 +16,34 @@ import type {
   OutingRsvpStatus,
 } from "@cinebridge/domain";
 import { DB_TYPES } from "../client.js";
+
+const TITLE_PREVIEW_SELECT = {
+  id: true,
+  canonicalTitle: true,
+  releaseYear: true,
+  mediaAssets: {
+    where: { kind: "POSTER" as const },
+    take: 1,
+    select: { sourceUrl: true },
+  },
+};
+
+function mapTitlePreview(
+  row?: {
+    id: string;
+    canonicalTitle: string;
+    releaseYear: number | null;
+    mediaAssets: Array<{ sourceUrl: string }>;
+  } | null,
+): CommunityTitlePreview | null {
+  if (!row) return null;
+  return {
+    id: row.id,
+    canonicalTitle: row.canonicalTitle,
+    releaseYear: row.releaseYear,
+    posterUrl: row.mediaAssets[0]?.sourceUrl ?? null,
+  };
+}
 
 @injectable()
 export class PrismaCommunityRepository implements CommunityRepository {
@@ -32,7 +61,7 @@ export class PrismaCommunityRepository implements CommunityRepository {
       isArchived: boolean;
       createdAt: Date;
       updatedAt: Date;
-      _count: { members: number };
+      _count: { members: number; discussions?: number; outings?: number };
       members?: Array<{ userId: string; role: ClubMemberRole }>;
     },
     viewerUserId: string | null,
@@ -50,6 +79,8 @@ export class PrismaCommunityRepository implements CommunityRepository {
       focusGenres: row.focusGenres,
       isArchived: row.isArchived,
       memberCount: row._count.members,
+      discussionCount: row._count.discussions ?? 0,
+      outingCount: row._count.outings ?? 0,
       viewerRole: viewerMembership?.role ?? null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -77,7 +108,7 @@ export class PrismaCommunityRepository implements CommunityRepository {
         },
       },
       include: {
-        _count: { select: { members: true } },
+        _count: { select: { members: true, discussions: true, outings: true } },
         members: { where: { userId: input.ownerId }, select: { userId: true, role: true } },
       },
     });
@@ -88,7 +119,7 @@ export class PrismaCommunityRepository implements CommunityRepository {
     const row = await this.prisma.club.findUnique({
       where: { id: clubId },
       include: {
-        _count: { select: { members: true } },
+        _count: { select: { members: true, discussions: true, outings: true } },
         ...(viewerUserId
           ? { members: { where: { userId: viewerUserId }, select: { userId: true, role: true } } }
           : {}),
@@ -113,7 +144,7 @@ export class PrismaCommunityRepository implements CommunityRepository {
       orderBy: { createdAt: "desc" },
       take: limit,
       include: {
-        _count: { select: { members: true } },
+        _count: { select: { members: true, discussions: true, outings: true } },
         ...(viewerUserId
           ? { members: { where: { userId: viewerUserId }, select: { userId: true, role: true } } }
           : {}),
@@ -177,7 +208,10 @@ export class PrismaCommunityRepository implements CommunityRepository {
   ): Promise<ClubDiscussion> {
     const row = await this.prisma.clubDiscussion.create({
       data: { ...input, createdAt: now },
-      include: { author: { include: { profile: true } } },
+      include: {
+        author: { include: { profile: true } },
+        title: { select: TITLE_PREVIEW_SELECT },
+      },
     });
     return {
       id: row.id,
@@ -189,6 +223,7 @@ export class PrismaCommunityRepository implements CommunityRepository {
       scheduledFor: row.scheduledFor,
       containsSpoilers: row.containsSpoilers,
       createdAt: row.createdAt,
+      title: mapTitlePreview(row.title),
       author: row.author.profile
         ? {
             userId: row.authorId,
@@ -204,7 +239,10 @@ export class PrismaCommunityRepository implements CommunityRepository {
       where: { clubId },
       orderBy: { createdAt: "desc" },
       take: limit,
-      include: { author: { include: { profile: true } } },
+      include: {
+        author: { include: { profile: true } },
+        title: { select: TITLE_PREVIEW_SELECT },
+      },
     });
     return rows.map((row) => ({
       id: row.id,
@@ -216,6 +254,7 @@ export class PrismaCommunityRepository implements CommunityRepository {
       scheduledFor: row.scheduledFor,
       containsSpoilers: row.containsSpoilers,
       createdAt: row.createdAt,
+      title: mapTitlePreview(row.title),
       author: row.author.profile
         ? {
             userId: row.authorId,
@@ -269,8 +308,16 @@ export class PrismaCommunityRepository implements CommunityRepository {
     row: {
       id: string;
       clubId: string | null;
+      club?: { name: string } | null;
       hostUserId: string;
+      host?: { profile: { username: string; displayName: string } | null } | null;
       titleId: string | null;
+      title?: {
+        id: string;
+        canonicalTitle: string;
+        releaseYear: number | null;
+        mediaAssets: Array<{ sourceUrl: string }>;
+      } | null;
       name: string;
       description: string | null;
       venueShortlist: string[];
@@ -307,8 +354,17 @@ export class PrismaCommunityRepository implements CommunityRepository {
     return {
       id: row.id,
       clubId: row.clubId,
+      clubName: row.club?.name ?? null,
       hostUserId: row.hostUserId,
+      host: row.host?.profile
+        ? {
+            userId: row.hostUserId,
+            username: row.host.profile.username,
+            displayName: row.host.profile.displayName,
+          }
+        : undefined,
       titleId: row.titleId,
+      title: mapTitlePreview(row.title),
       name: row.name,
       description: row.description,
       venueShortlist: row.venueShortlist,
@@ -330,6 +386,16 @@ export class PrismaCommunityRepository implements CommunityRepository {
         updatedAt: m.updatedAt,
       })),
       polls: row.polls.map((p) => this.mapPoll(p, viewerUserId)),
+    };
+  }
+
+  private get outingInclude() {
+    return {
+      club: { select: { name: true } },
+      host: { include: { profile: true } },
+      title: { select: TITLE_PREVIEW_SELECT },
+      members: { include: { user: { include: { profile: true } } } },
+      polls: { include: { votes: true } },
     };
   }
 
@@ -355,10 +421,7 @@ export class PrismaCommunityRepository implements CommunityRepository {
           create: { userId: input.hostUserId, rsvpStatus: "GOING", updatedAt: now },
         },
       },
-      include: {
-        members: { include: { user: { include: { profile: true } } } },
-        polls: { include: { votes: true } },
-      },
+      include: this.outingInclude,
     });
     return this.mapOuting(row, input.hostUserId);
   }
@@ -366,10 +429,7 @@ export class PrismaCommunityRepository implements CommunityRepository {
   async findOutingById(outingId: string, viewerUserId: string | null): Promise<Outing | null> {
     const row = await this.prisma.outing.findUnique({
       where: { id: outingId },
-      include: {
-        members: { include: { user: { include: { profile: true } } } },
-        polls: { include: { votes: true } },
-      },
+      include: this.outingInclude,
     });
     return row ? this.mapOuting(row, viewerUserId) : null;
   }
@@ -377,14 +437,15 @@ export class PrismaCommunityRepository implements CommunityRepository {
   async listOutingsForUser(userId: string, limit: number): Promise<Outing[]> {
     const rows = await this.prisma.outing.findMany({
       where: {
-        OR: [{ hostUserId: userId }, { members: { some: { userId } } }],
+        OR: [
+          { hostUserId: userId },
+          { members: { some: { userId } } },
+          { club: { members: { some: { userId, status: "ACTIVE" } } } },
+        ],
       },
       orderBy: { createdAt: "desc" },
       take: limit,
-      include: {
-        members: { include: { user: { include: { profile: true } } } },
-        polls: { include: { votes: true } },
-      },
+      include: this.outingInclude,
     });
     return rows.map((r) => this.mapOuting(r, userId));
   }
@@ -422,10 +483,7 @@ export class PrismaCommunityRepository implements CommunityRepository {
         status: "CONFIRMED",
         updatedAt: now,
       },
-      include: {
-        members: { include: { user: { include: { profile: true } } } },
-        polls: { include: { votes: true } },
-      },
+      include: this.outingInclude,
     });
     return this.mapOuting(row, row.hostUserId);
   }
