@@ -1,10 +1,16 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Clapperboard, Film, Search, Sparkles, User, X } from "lucide-react";
+import { Clapperboard, Film, Loader2, Search, Sparkles, User, X } from "lucide-react";
 import { PaginationBar } from "@/components/discover/pagination-bar";
-import { apiRequest, optimizePosterUrl } from "@/lib/api-client";
+import { optimizePosterUrl } from "@/lib/api-client";
+import {
+  cachedSearchRequest,
+  getCachedSearch,
+  isAbortError,
+  useDebouncedSearchQuery,
+} from "@/lib/search-utils";
 
 interface PersonSummaryDto {
   id: string;
@@ -53,29 +59,47 @@ export default function PeopleDirectoryPage() {
   const [data, setData] = useState<PeopleSearchResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const loadPeople = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (query.trim()) params.set("q", query.trim());
-      if (department) params.set("department", department);
-      params.set("page", String(page));
-      params.set("limit", String(pageSize));
-      const res = await apiRequest<PeopleSearchResponse>(
-        `/v1/catalog/people?${params.toString()}`,
-      );
-      setData(res);
-    } finally {
-      setLoading(false);
-    }
-  }, [query, department, page, pageSize]);
+  const { debouncedQuery, isPending: isSearchPending, flushNow } = useDebouncedSearchQuery(query, {
+    delayMs: 400,
+    minLength: 2,
+  });
+
+  const requestPath = useMemo(() => {
+    const params = new URLSearchParams();
+    if (debouncedQuery) params.set("q", debouncedQuery);
+    if (department) params.set("department", department);
+    params.set("page", String(page));
+    params.set("limit", String(pageSize));
+    return `/v1/catalog/people?${params.toString()}`;
+  }, [debouncedQuery, department, page, pageSize]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void loadPeople();
-    }, 180);
-    return () => clearTimeout(timer);
-  }, [loadPeople]);
+    const cached = getCachedSearch<PeopleSearchResponse>(requestPath);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoading(true);
+    void cachedSearchRequest<PeopleSearchResponse>(requestPath, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setData(res);
+      })
+      .catch((err) => {
+        if (!isAbortError(err) && !controller.signal.aborted) {
+          setData(null);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [requestPath]);
 
   return (
     <div className="space-y-6 pb-12">
@@ -101,8 +125,19 @@ export default function PeopleDirectoryPage() {
         </p>
 
         <div className="mt-5 flex flex-col gap-3 lg:flex-row lg:items-center">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-amber-400/80" />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setPage(1);
+              flushNow();
+            }}
+            className="relative flex-1"
+          >
+            {loading && data ? (
+              <Loader2 className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-amber-400" />
+            ) : (
+              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-amber-400/80" />
+            )}
             <input
               type="search"
               value={query}
@@ -111,22 +146,33 @@ export default function PeopleDirectoryPage() {
                 setPage(1);
               }}
               placeholder="Search actors & directors (e.g. Christopher Nolan, Jennifer Lawrence)..."
-              className="w-full rounded-2xl border border-white/10 bg-[#07090f] py-3 pl-11 pr-10 text-sm text-white placeholder:text-slate-500"
+              className="w-full rounded-2xl border border-white/10 bg-[#07090f] py-3 pl-11 pr-24 text-sm text-white placeholder:text-slate-500"
             />
-            {query && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => {
-                  setQuery("");
-                  setPage(1);
-                }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-white/10 p-1 text-slate-300 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+            <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+              {isSearchPending && (
+                <button
+                  type="submit"
+                  className="hidden rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/25 sm:inline-block"
+                >
+                  Search ↵
+                </button>
+              )}
+              {query && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setQuery("");
+                    flushNow("");
+                    setPage(1);
+                  }}
+                  className="rounded-full bg-white/10 p-1 text-slate-300 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </form>
 
           <div className="inline-flex shrink-0 items-center rounded-2xl border border-white/10 bg-[#07090f] p-1">
             {DEPARTMENTS.map((dept) => (
@@ -151,7 +197,7 @@ export default function PeopleDirectoryPage() {
       </section>
 
       {/* Portrait Grid */}
-      {loading ? (
+      {loading && !data ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
           {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className="overflow-hidden rounded-2xl border border-white/[0.06] bg-[#0e121c]">
@@ -173,7 +219,9 @@ export default function PeopleDirectoryPage() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+          <div
+            className={`grid grid-cols-2 gap-4 transition-opacity duration-150 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 ${loading ? "opacity-60" : ""}`}
+          >
             {data.items.map((p) => {
               const portraitSrc = optimizePosterUrl(p.profileImageUrl, "w342");
               return (

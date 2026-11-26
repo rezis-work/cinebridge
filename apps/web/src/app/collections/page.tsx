@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Archive,
@@ -40,6 +40,7 @@ export default function CollectionsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [filterPill, setFilterPill] = useState<FilterPill>("ALL");
   const [builderOpen, setBuilderOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -124,7 +125,7 @@ export default function CollectionsPage() {
   const sourceList = tab === "mine" ? myCollections : publicCollections;
 
   const filteredList = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return sourceList
       .filter((col) => {
         if (tab === "mine") {
@@ -153,7 +154,7 @@ export default function CollectionsPage() {
         return true;
       })
       .sort((a, b) => Number(b.isPinned) - Number(a.isPinned));
-  }, [sourceList, tab, filterPill, searchQuery]);
+  }, [sourceList, tab, filterPill, deferredSearchQuery]);
 
   const activeMyCount = useMemo(
     () => myCollections.filter((c) => !c.isArchived).length,

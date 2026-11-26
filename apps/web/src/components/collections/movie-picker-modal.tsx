@@ -18,6 +18,12 @@ import {
   X,
 } from "lucide-react";
 import { apiRequest, formatShortDate, optimizePosterUrl } from "@/lib/api-client";
+import {
+  cachedSearchRequest,
+  getCachedSearch,
+  isAbortError,
+  useDebouncedSearchQuery,
+} from "@/lib/search-utils";
 import type { TitleSummaryDto } from "@/lib/types";
 
 export interface SelectedPickerItem {
@@ -159,44 +165,57 @@ export function MoviePickerModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  // Live Catalog Search Effect
+  const { debouncedQuery, flushNow: flushCatalogSearch } = useDebouncedSearchQuery(query, {
+    delayMs: 400,
+    minLength: 2,
+  });
+
+  // Live Catalog Search Effect (400ms text debounce + instant filters + 60s cache + AbortController)
   useEffect(() => {
     if (!open || tab !== "catalog") return;
-    let cancelled = false;
-    setCatalogLoading(true);
-    const timer = window.setTimeout(() => {
-      const params = new URLSearchParams();
-      params.set("limit", "36");
-      params.set("sort", sortMode);
-      if (query.trim()) params.set("q", query.trim());
-      if (typeFilter) params.set("type", typeFilter);
-      if (genreFilter) params.set("genres", genreFilter);
-      const dec = DECADES[decadeIdx];
-      if (dec?.from) params.set("yearFrom", String(dec.from));
-      if (dec?.to) params.set("yearTo", String(dec.to));
 
-      void apiRequest<{ items: TitleSummaryDto[]; totalCount?: number }>(
-        `/v1/catalog/titles?${params.toString()}`,
-      )
-        .then((res) => {
-          if (!cancelled) {
-            setCatalogItems(res.items);
-            setCatalogTotal(typeof res.totalCount === "number" ? res.totalCount : res.items.length);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setCatalogItems([]);
-        })
-        .finally(() => {
-          if (!cancelled) setCatalogLoading(false);
-        });
-    }, 180);
+    const params = new URLSearchParams();
+    params.set("limit", "36");
+    params.set("sort", sortMode);
+    if (debouncedQuery) params.set("q", debouncedQuery);
+    if (typeFilter) params.set("type", typeFilter);
+    if (genreFilter) params.set("genres", genreFilter);
+    const dec = DECADES[decadeIdx];
+    if (dec?.from) params.set("yearFrom", String(dec.from));
+    if (dec?.to) params.set("yearTo", String(dec.to));
+
+    const path = `/v1/catalog/titles?${params.toString()}`;
+    const cached = getCachedSearch<{ items: TitleSummaryDto[]; totalCount?: number }>(path);
+    if (cached) {
+      setCatalogItems(cached.items);
+      setCatalogTotal(typeof cached.totalCount === "number" ? cached.totalCount : cached.items.length);
+      setCatalogLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setCatalogLoading(true);
+    void cachedSearchRequest<{ items: TitleSummaryDto[]; totalCount?: number }>(
+      path,
+      controller.signal,
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setCatalogItems(res.items);
+          setCatalogTotal(typeof res.totalCount === "number" ? res.totalCount : res.items.length);
+        }
+      })
+      .catch((err) => {
+        if (!isAbortError(err) && !controller.signal.aborted) setCatalogItems([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCatalogLoading(false);
+      });
 
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [open, tab, query, typeFilter, genreFilter, decadeIdx, sortMode]);
+  }, [open, tab, debouncedQuery, typeFilter, genreFilter, decadeIdx, sortMode]);
 
   // Lazy load Library tab
   useEffect(() => {
@@ -412,6 +431,12 @@ export function MoviePickerModal({
                     autoFocus
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        flushCatalogSearch();
+                      }
+                    }}
                     placeholder="Search any movie or series by title… (click posters to multi-select)"
                     className="w-full rounded-xl border border-white/15 bg-[#111623] py-2.5 pl-9 pr-9 text-sm text-white placeholder:text-slate-500 focus:border-amber-400"
                   />
@@ -423,7 +448,10 @@ export function MoviePickerModal({
                   ) : query ? (
                     <button
                       type="button"
-                      onClick={() => setQuery("")}
+                      onClick={() => {
+                        setQuery("");
+                        flushCatalogSearch("");
+                      }}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white"
                     >
                       <X className="h-4 w-4" aria-hidden="true" />

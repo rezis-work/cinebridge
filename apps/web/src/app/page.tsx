@@ -12,6 +12,7 @@ import {
   Globe,
   LayoutGrid,
   List,
+  Loader2,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -30,6 +31,12 @@ import {
 } from "@/components/discover/title-cards";
 import { AttributionBar, DegradedBanner } from "@/components/ui";
 import { apiRequest } from "@/lib/api-client";
+import {
+  cachedSearchRequest,
+  getCachedSearch,
+  isAbortError,
+  useDebouncedSearchQuery,
+} from "@/lib/search-utils";
 import { t } from "@/lib/i18n";
 import type {
   CatalogFacetsDto,
@@ -193,6 +200,31 @@ function DiscoverPageContent() {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const resultsAnchorRef = useRef<HTMLElement>(null);
+  const lastSyncedQsRef = useRef<string | null>(null);
+
+  // Debounce free-text & numeric typed inputs (400ms) so typing never fires per-keystroke requests.
+  // Clearing back to "" or pressing Enter runs immediately; discrete filter clicks run at 0ms.
+  const {
+    debouncedQuery,
+    isPending: isSearchPending,
+    flushNow: flushSearchQuery,
+  } = useDebouncedSearchQuery(query, { delayMs: 400, minLength: 2 });
+  const { debouncedQuery: debouncedYearFrom } = useDebouncedSearchQuery(yearFrom, {
+    delayMs: 400,
+    minLength: 4,
+  });
+  const { debouncedQuery: debouncedYearTo } = useDebouncedSearchQuery(yearTo, {
+    delayMs: 400,
+    minLength: 4,
+  });
+  const { debouncedQuery: debouncedRuntimeMin } = useDebouncedSearchQuery(runtimeMin, {
+    delayMs: 400,
+    minLength: 1,
+  });
+  const { debouncedQuery: debouncedRuntimeMax } = useDebouncedSearchQuery(runtimeMax, {
+    delayMs: 400,
+    minLength: 1,
+  });
 
   // Keyboard shortcuts: "/" focuses search, "Escape" clears search if focused
   useEffect(() => {
@@ -269,16 +301,16 @@ function DiscoverPageContent() {
     };
   }, [account]);
 
-  // Sync URL query params cleanly (replaceState, no scroll jump)
+  // Sync URL query params cleanly only when debounced query or discrete filters settle (zero per-keystroke router churn)
   useEffect(() => {
     const params = new URLSearchParams();
-    if (query.trim()) params.set("q", query.trim());
+    if (debouncedQuery) params.set("q", debouncedQuery);
     if (typeFilter) params.set("type", typeFilter);
     if (selectedGenres.length > 0) params.set("genres", selectedGenres.join(","));
-    if (yearFrom.trim()) params.set("yearFrom", yearFrom.trim());
-    if (yearTo.trim()) params.set("yearTo", yearTo.trim());
-    if (runtimeMin.trim()) params.set("runtimeMin", runtimeMin.trim());
-    if (runtimeMax.trim()) params.set("runtimeMax", runtimeMax.trim());
+    if (debouncedYearFrom) params.set("yearFrom", debouncedYearFrom);
+    if (debouncedYearTo) params.set("yearTo", debouncedYearTo);
+    if (debouncedRuntimeMin) params.set("runtimeMin", debouncedRuntimeMin);
+    if (debouncedRuntimeMax) params.set("runtimeMax", debouncedRuntimeMax);
     if (languageFilter.trim()) params.set("language", languageFilter.trim());
     if (statusFilter.trim()) params.set("status", statusFilter.trim());
     if (sortBy !== "popularity") params.set("sort", sortBy);
@@ -287,15 +319,17 @@ function DiscoverPageContent() {
     if (viewMode === "list") params.set("view", "list");
 
     const qs = params.toString();
+    if (lastSyncedQsRef.current === qs) return;
+    lastSyncedQsRef.current = qs;
     router.replace(qs ? `/?${qs}` : "/", { scroll: false });
   }, [
-    query,
+    debouncedQuery,
     typeFilter,
     selectedGenres,
-    yearFrom,
-    yearTo,
-    runtimeMin,
-    runtimeMax,
+    debouncedYearFrom,
+    debouncedYearTo,
+    debouncedRuntimeMin,
+    debouncedRuntimeMax,
     languageFilter,
     statusFilter,
     sortBy,
@@ -305,45 +339,33 @@ function DiscoverPageContent() {
     router,
   ]);
 
-  // Fetch paginated catalog
-  const fetchCatalog = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams();
-      if (query.trim()) params.set("q", query.trim());
-      if (typeFilter) params.set("type", typeFilter);
-      if (selectedGenres.length > 0) params.set("genres", selectedGenres.join(","));
-      if (yearFrom.trim()) params.set("yearFrom", yearFrom.trim());
-      if (yearTo.trim()) params.set("yearTo", yearTo.trim());
-      if (runtimeMin.trim()) params.set("runtimeMin", runtimeMin.trim());
-      if (runtimeMax.trim()) params.set("runtimeMax", runtimeMax.trim());
-      if (languageFilter.trim()) params.set("language", languageFilter.trim());
-      if (statusFilter.trim()) params.set("status", statusFilter.trim());
-      params.set("sort", sortBy);
-      params.set("page", String(page));
-      params.set("limit", String(pageSize));
-      if (includeExternal && query.trim().length >= 2) {
-        params.set("includeExternal", "true");
-      }
-
-      const data = await apiRequest<CatalogSearchResultDto>(
-        `/v1/catalog/titles?${params.toString()}`,
-      );
-      setResults(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load catalog");
-    } finally {
-      setLoading(false);
+  // Build stable API path from debounced text/numeric inputs + instant discrete filters
+  const catalogRequestPath = useMemo(() => {
+    const params = new URLSearchParams();
+    if (debouncedQuery) params.set("q", debouncedQuery);
+    if (typeFilter) params.set("type", typeFilter);
+    if (selectedGenres.length > 0) params.set("genres", selectedGenres.join(","));
+    if (debouncedYearFrom) params.set("yearFrom", debouncedYearFrom);
+    if (debouncedYearTo) params.set("yearTo", debouncedYearTo);
+    if (debouncedRuntimeMin) params.set("runtimeMin", debouncedRuntimeMin);
+    if (debouncedRuntimeMax) params.set("runtimeMax", debouncedRuntimeMax);
+    if (languageFilter.trim()) params.set("language", languageFilter.trim());
+    if (statusFilter.trim()) params.set("status", statusFilter.trim());
+    params.set("sort", sortBy);
+    params.set("page", String(page));
+    params.set("limit", String(pageSize));
+    if (includeExternal && debouncedQuery.length >= 2) {
+      params.set("includeExternal", "true");
     }
+    return `/v1/catalog/titles?${params.toString()}`;
   }, [
-    query,
+    debouncedQuery,
     typeFilter,
     selectedGenres,
-    yearFrom,
-    yearTo,
-    runtimeMin,
-    runtimeMax,
+    debouncedYearFrom,
+    debouncedYearTo,
+    debouncedRuntimeMin,
+    debouncedRuntimeMax,
     languageFilter,
     statusFilter,
     sortBy,
@@ -352,12 +374,40 @@ function DiscoverPageContent() {
     includeExternal,
   ]);
 
+  // Fetch paginated catalog with 60s client cache + real AbortController cancellation
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void fetchCatalog();
-    }, 180);
-    return () => clearTimeout(timer);
-  }, [fetchCatalog]);
+    const cached = getCachedSearch<CatalogSearchResultDto>(catalogRequestPath);
+    if (cached) {
+      setResults(cached);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+
+    void cachedSearchRequest<CatalogSearchResultDto>(catalogRequestPath, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setResults(data);
+        }
+      })
+      .catch((err) => {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Failed to load catalog");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [catalogRequestPath]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -455,7 +505,7 @@ function DiscoverPageContent() {
     return count;
   }, [typeFilter, selectedGenres, yearFrom, yearTo, runtimeMin, runtimeMax, languageFilter, statusFilter, sortBy]);
 
-  const hasAnySearchOrFilter = Boolean(query.trim()) || activeFilterCount > 0;
+  const hasAnySearchOrFilter = Boolean(debouncedQuery) || activeFilterCount > 0;
   const showSpotlight = !hasAnySearchOrFilter && page === 1;
 
   const totalCount = results?.totalCount ?? results?.items.length ?? 0;
@@ -515,16 +565,23 @@ function DiscoverPageContent() {
             onSubmit={(e) => {
               e.preventDefault();
               setPage(1);
-              void fetchCatalog();
+              flushSearchQuery();
             }}
             role="search"
             aria-label="Search movies and TV series"
             className="relative flex-1"
           >
-            <Search
-              className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-amber-400/80"
-              aria-hidden="true"
-            />
+            {loading && results ? (
+              <Loader2
+                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-amber-400"
+                aria-hidden="true"
+              />
+            ) : (
+              <Search
+                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-amber-400/80"
+                aria-hidden="true"
+              />
+            )}
             <label htmlFor="catalog-search-input" className="sr-only">
               Search films and series
             </label>
@@ -538,15 +595,24 @@ function DiscoverPageContent() {
                 setPage(1);
               }}
               placeholder={t(locale, "discover.searchPlaceholder")}
-              className="w-full rounded-2xl border border-white/10 bg-[#07090f] py-3.5 pl-11 pr-24 text-sm text-white shadow-inner placeholder:text-slate-500 transition focus:border-amber-400/60"
+              className="w-full rounded-2xl border border-white/10 bg-[#07090f] py-3.5 pl-11 pr-28 text-sm text-white shadow-inner placeholder:text-slate-500 transition focus:border-amber-400/60"
             />
             <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+              {isSearchPending && (
+                <button
+                  type="submit"
+                  className="hidden rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/25 sm:inline-block"
+                >
+                  Search ↵
+                </button>
+              )}
               {query ? (
                 <button
                   type="button"
                   aria-label="Clear search query"
                   onClick={() => {
                     setQuery("");
+                    flushSearchQuery("");
                     setPage(1);
                   }}
                   className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white"
@@ -1115,30 +1181,31 @@ function DiscoverPageContent() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 id="catalog-results-heading" className="text-xl font-bold tracking-tight text-white">
-              {query.trim()
-                ? `Results for "${query.trim()}"`
+              {debouncedQuery
+                ? `Results for "${debouncedQuery}"`
                 : typeFilter === "MOVIE"
                   ? "Discover Movies"
                   : typeFilter === "SERIES"
                     ? "Discover TV Series"
                     : "Explore Full Catalog"}
             </h2>
-            {!loading && results && (
+            {results && (
               <p className="mt-0.5 text-xs text-slate-400">
                 <strong className="font-semibold text-amber-300">
                   {totalCount.toLocaleString()}
                 </strong>{" "}
                 matching {totalCount === 1 ? "title" : "titles"}
                 {totalPages > 1 ? ` · Page ${currentPage} of ${totalPages}` : ""}
+                {loading ? " · Updating…" : ""}
               </p>
             )}
           </div>
 
-          {!loading && totalPages > 1 && (
+          {totalPages > 1 && results && (
             <div className="flex items-center gap-2 text-xs">
               <button
                 type="button"
-                disabled={currentPage <= 1}
+                disabled={currentPage <= 1 || loading}
                 onClick={() => handlePageChange(currentPage - 1)}
                 className="rounded-xl border border-white/10 bg-[#141926] px-3 py-1.5 font-medium text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200 disabled:opacity-35"
               >
@@ -1149,7 +1216,7 @@ function DiscoverPageContent() {
               </span>
               <button
                 type="button"
-                disabled={currentPage >= totalPages}
+                disabled={currentPage >= totalPages || loading}
                 onClick={() => handlePageChange(currentPage + 1)}
                 className="rounded-xl border border-white/10 bg-[#141926] px-3 py-1.5 font-medium text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200 disabled:opacity-35"
               >
@@ -1159,7 +1226,7 @@ function DiscoverPageContent() {
           )}
         </div>
 
-        {loading ? (
+        {loading && !results ? (
           <CatalogSkeletonGrid viewMode={viewMode} count={Math.min(pageSize, 15)} />
         ) : results && results.items.length === 0 ? (
           <div className="rounded-3xl border border-white/[0.08] bg-[#0e121c] px-6 py-16 text-center">
@@ -1181,7 +1248,7 @@ function DiscoverPageContent() {
             </button>
           </div>
         ) : viewMode === "list" ? (
-          <div className="space-y-4">
+          <div className={`space-y-4 transition-opacity duration-150 ${loading ? "opacity-60" : ""}`}>
             {results?.items.map((title) => (
               <EditorialTitleRow
                 key={title.id}
@@ -1195,7 +1262,9 @@ function DiscoverPageContent() {
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div
+            className={`grid grid-cols-2 gap-4 transition-opacity duration-150 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${loading ? "opacity-60" : ""}`}
+          >
             {results?.items.map((title) => (
               <PosterTitleCard
                 key={title.id}

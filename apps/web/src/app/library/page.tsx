@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   BarChart3,
@@ -76,6 +76,7 @@ export default function LibraryPage() {
   // Filters & view state
   const [statusFilter, setStatusFilter] = useState<"" | WatchStatus>("");
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("ALL");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [ratingFilter, setRatingFilter] = useState<RatingFilter>("ALL");
@@ -218,7 +219,7 @@ export default function LibraryPage() {
   }, [entries]);
 
   const filteredEntries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const list = entries.filter((entry) => {
       if (statusFilter && entry.status !== statusFilter) return false;
       if (favoritesOnly && !entry.isFavorite) return false;
@@ -272,7 +273,7 @@ export default function LibraryPage() {
     ratingFilter,
     genreFilter,
     maxRuntimeFilter,
-    searchQuery,
+    deferredSearchQuery,
     sortMode,
   ]);
 

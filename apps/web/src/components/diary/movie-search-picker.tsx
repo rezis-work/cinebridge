@@ -2,7 +2,13 @@
 
 import React, { useEffect, useState } from "react";
 import { Bookmark, Check, Film, Loader2, Search, Sparkles, X } from "lucide-react";
-import { apiRequest, optimizePosterUrl } from "@/lib/api-client";
+import { optimizePosterUrl } from "@/lib/api-client";
+import {
+  cachedSearchRequest,
+  getCachedSearch,
+  isAbortError,
+  useDebouncedSearchQuery,
+} from "@/lib/search-utils";
 import type { TitleSummaryDto } from "@/lib/types";
 
 interface MovieSearchPickerProps {
@@ -23,40 +29,47 @@ export function MovieSearchPicker({
   const [searching, setSearching] = useState(false);
   const [changing, setChanging] = useState(!selectedTitle);
 
+  const { debouncedQuery, flushNow } = useDebouncedSearchQuery(query, {
+    delayMs: 400,
+    minLength: 2,
+  });
+
   useEffect(() => {
     if (!selectedTitle) setChanging(true);
   }, [selectedTitle]);
 
   useEffect(() => {
-    const trimmed = query.trim();
-    if (!trimmed) {
+    if (debouncedQuery.length < 2) {
       setResults([]);
       setSearching(false);
       return;
     }
 
-    let cancelled = false;
+    const path = `/v1/catalog/titles?q=${encodeURIComponent(debouncedQuery)}&limit=12`;
+    const cached = getCachedSearch<{ items: TitleSummaryDto[] }>(path);
+    if (cached) {
+      setResults(cached.items);
+      setSearching(false);
+      return;
+    }
+
+    const controller = new AbortController();
     setSearching(true);
-    const timer = window.setTimeout(() => {
-      void apiRequest<{ items: TitleSummaryDto[] }>(
-        `/v1/catalog/titles?q=${encodeURIComponent(trimmed)}&limit=12`,
-      )
-        .then((res) => {
-          if (!cancelled) setResults(res.items);
-        })
-        .catch(() => {
-          if (!cancelled) setResults([]);
-        })
-        .finally(() => {
-          if (!cancelled) setSearching(false);
-        });
-    }, 220);
+    void cachedSearchRequest<{ items: TitleSummaryDto[] }>(path, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setResults(res.items);
+      })
+      .catch((err) => {
+        if (!isAbortError(err) && !controller.signal.aborted) setResults([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setSearching(false);
+      });
 
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [query]);
+  }, [debouncedQuery]);
 
   // Locked-in selected state
   if (selectedTitle && !changing) {
@@ -111,7 +124,7 @@ export function MovieSearchPicker({
     );
   }
 
-  const displayedList = query.trim() ? results : quickPicks;
+  const displayedList = debouncedQuery.length >= 2 ? results : quickPicks;
 
   return (
     <div className="space-y-3 rounded-2xl border border-white/10 bg-[#080b12] p-3.5">
@@ -125,7 +138,13 @@ export function MovieSearchPicker({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search all 900+ movies & series (e.g. Dune, Interstellar, Oppenheimer)…"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              flushNow();
+            }
+          }}
+          placeholder="Search all 1,000+ movies & series (e.g. Dune, Interstellar, Oppenheimer)…"
           className="w-full rounded-xl border border-white/15 bg-[#111623] py-2.5 pl-9 pr-9 text-sm text-white placeholder:text-slate-500 focus:border-amber-400"
         />
         {searching ? (
@@ -136,7 +155,10 @@ export function MovieSearchPicker({
         ) : query ? (
           <button
             type="button"
-            onClick={() => setQuery("")}
+            onClick={() => {
+              setQuery("");
+              flushNow("");
+            }}
             aria-label="Clear movie search"
             className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-white"
           >
@@ -148,7 +170,7 @@ export function MovieSearchPicker({
       {/* Results / Quick Picks Header */}
       <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
         <span className="inline-flex items-center gap-1.5">
-          {query.trim() ? (
+          {debouncedQuery.length >= 2 ? (
             <>
               <Sparkles className="h-3 w-3 text-amber-300" aria-hidden="true" />
               Search Results ({results.length})

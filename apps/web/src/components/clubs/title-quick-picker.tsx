@@ -2,7 +2,13 @@
 
 import React, { useEffect, useState } from "react";
 import { Film, Loader2, Search, X } from "lucide-react";
-import { apiRequest, optimizePosterUrl } from "@/lib/api-client";
+import { optimizePosterUrl } from "@/lib/api-client";
+import {
+  cachedSearchRequest,
+  getCachedSearch,
+  isAbortError,
+  useDebouncedSearchQuery,
+} from "@/lib/search-utils";
 import type { CommunityTitlePreviewDto } from "./types";
 
 interface TitleQuickPickerProps {
@@ -14,34 +20,56 @@ interface TitleQuickPickerProps {
 export function TitleQuickPicker({
   selected,
   onSelect,
-  placeholder = "Search 926+ movies & series...",
+  placeholder = "Search 1,000+ movies & series...",
 }: TitleQuickPickerProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<CommunityTitlePreviewDto[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const { debouncedQuery, flushNow } = useDebouncedSearchQuery(query, {
+    delayMs: 400,
+    minLength: 2,
+  });
+
   useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
+    if (debouncedQuery.length < 2) {
       setResults([]);
+      setLoading(false);
       return;
     }
-    const timer = setTimeout(() => {
-      setLoading(true);
-      void apiRequest<{
-        items: Array<{
-          id: string;
-          canonicalTitle: string;
-          releaseYear: number | null;
-          posterUrl: string | null;
-        }>;
-      }>(`/v1/catalog/titles?q=${encodeURIComponent(trimmed)}&limit=6`)
-        .then((res) => setResults(res.items ?? []))
-        .catch(() => setResults([]))
-        .finally(() => setLoading(false));
-    }, 220);
-    return () => clearTimeout(timer);
-  }, [query]);
+
+    const path = `/v1/catalog/titles?q=${encodeURIComponent(debouncedQuery)}&limit=6`;
+    const cached = getCachedSearch<{ items?: CommunityTitlePreviewDto[] }>(path);
+    if (cached) {
+      setResults(cached.items ?? []);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoading(true);
+    void cachedSearchRequest<{
+      items: Array<{
+        id: string;
+        canonicalTitle: string;
+        releaseYear: number | null;
+        posterUrl: string | null;
+      }>;
+    }>(path, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setResults(res.items ?? []);
+      })
+      .catch((err) => {
+        if (!isAbortError(err) && !controller.signal.aborted) setResults([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [debouncedQuery]);
 
   if (selected) {
     const poster = optimizePosterUrl(selected.posterUrl, "w185");
@@ -92,6 +120,12 @@ export function TitleQuickPicker({
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              flushNow();
+            }
+          }}
           placeholder={placeholder}
           className="w-full rounded-xl border border-white/15 bg-[#080b12] py-2 pl-9 pr-8 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
         />

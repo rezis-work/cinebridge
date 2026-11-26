@@ -18,6 +18,12 @@ import {
   X,
 } from "lucide-react";
 import { apiRequest, ApiClientError, formatShortDate, optimizePosterUrl } from "@/lib/api-client";
+import {
+  cachedSearchRequest,
+  getCachedSearch,
+  isAbortError,
+  useDebouncedSearchQuery,
+} from "@/lib/search-utils";
 import type { TitleSummaryDto } from "@/lib/types";
 import { getInitials, POST_KIND_META, type FeedPostDto, type PostKind } from "./types";
 
@@ -100,35 +106,42 @@ export function FeedComposer({
     if (forcedKind) setKind(forcedKind);
   }, [forcedKind]);
 
-  // Debounced movie search
+  const { debouncedQuery: debouncedMovieQuery, flushNow: flushMovieSearch } =
+    useDebouncedSearchQuery(movieQuery, { delayMs: 400, minLength: 2 });
+
+  // Debounced movie search with 60s cache + AbortController cancellation
   useEffect(() => {
-    const q = movieQuery.trim();
-    if (!showMovieSearch || !q) {
+    if (!showMovieSearch || debouncedMovieQuery.length < 2) {
       setMovieResults([]);
+      setSearchingMovies(false);
       return;
     }
-    let cancelled = false;
+
+    const path = `/v1/catalog/titles?q=${encodeURIComponent(debouncedMovieQuery)}&limit=8`;
+    const cached = getCachedSearch<{ items: TitleSummaryDto[] }>(path);
+    if (cached) {
+      setMovieResults(cached.items);
+      setSearchingMovies(false);
+      return;
+    }
+
+    const controller = new AbortController();
     setSearchingMovies(true);
-    const timer = window.setTimeout(() => {
-      void apiRequest<{ items: TitleSummaryDto[] }>(
-        `/v1/catalog/titles?q=${encodeURIComponent(q)}&limit=8`,
-      )
-        .then((res) => {
-          if (!cancelled) setMovieResults(res.items);
-        })
-        .catch(() => {
-          if (!cancelled) setMovieResults([]);
-        })
-        .finally(() => {
-          if (!cancelled) setSearchingMovies(false);
-        });
-    }, 200);
+    void cachedSearchRequest<{ items: TitleSummaryDto[] }>(path, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setMovieResults(res.items);
+      })
+      .catch((err) => {
+        if (!isAbortError(err) && !controller.signal.aborted) setMovieResults([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setSearchingMovies(false);
+      });
 
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [showMovieSearch, movieQuery]);
+  }, [showMovieSearch, debouncedMovieQuery]);
 
   // Lazy load user collections when COLLECTION kind chosen
   useEffect(() => {
@@ -429,7 +442,13 @@ export function FeedComposer({
               type="search"
               value={movieQuery}
               onChange={(e) => setMovieQuery(e.target.value)}
-              placeholder="Search 926+ movies & series to tag…"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  flushMovieSearch();
+                }
+              }}
+              placeholder="Search 1,000+ movies & series to tag…"
               className="w-full rounded-xl border border-white/15 bg-[#111623] py-2 pl-8 pr-8 text-xs text-white placeholder:text-slate-500 focus:border-amber-400"
             />
             {searchingMovies ? (

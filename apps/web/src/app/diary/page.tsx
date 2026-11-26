@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Calendar,
@@ -51,6 +51,7 @@ export default function DiaryPage() {
 
   // Filters
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [formatFilter, setFormatFilter] = useState("");
   const [yearFilter, setYearFilter] = useState("");
   const [venueFilter, setVenueFilter] = useState("");
@@ -167,7 +168,7 @@ export default function DiaryPage() {
 
   // Filtered & Sorted Visits
   const filteredVisits = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const list = visits.filter((v) => {
       if (formatFilter && v.format !== formatFilter) return false;
       if (yearFilter && String(new Date(v.visitedAt).getFullYear()) !== yearFilter) return false;
@@ -213,7 +214,7 @@ export default function DiaryPage() {
     return sorted;
   }, [
     visits,
-    searchQuery,
+    deferredSearchQuery,
     formatFilter,
     yearFilter,
     venueFilter,

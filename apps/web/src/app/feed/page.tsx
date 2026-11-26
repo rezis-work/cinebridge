@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Bookmark,
@@ -45,6 +45,7 @@ export default function CommunityFeedPage() {
   const [tab, setTab] = useState<FeedTab>("discovery");
   const [kindFilter, setKindFilter] = useState<"" | PostKind>("");
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [safeMode, setSafeMode] = useState(true);
   const [titleFilter, setTitleFilter] = useState<{ id: string; canonicalTitle: string } | null>(
     null,
@@ -308,7 +309,7 @@ export default function CommunityFeedPage() {
 
   // Client-side filters (Saved tab, kind pill, search query)
   const visiblePosts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return posts.filter((p) => {
       if (tab === "saved" && !p.viewerBookmarked) return false;
       if (kindFilter && p.kind !== kindFilter) return false;
@@ -326,7 +327,7 @@ export default function CommunityFeedPage() {
       }
       return true;
     });
-  }, [posts, tab, kindFilter, searchQuery]);
+  }, [posts, tab, kindFilter, deferredSearchQuery]);
 
   const savedCount = useMemo(() => posts.filter((p) => p.viewerBookmarked).length, [posts]);
 
