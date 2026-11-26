@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   Check,
   Clock,
+  Copy,
   Cpu,
   FileText,
   Film,
@@ -24,6 +25,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
+import { AiMessageRenderer } from "@/components/companion/ai-message-renderer";
 import { RecapQuizPanel } from "@/components/companion/recap-quiz-panel";
 import { RecommendationCard } from "@/components/companion/recommendation-card";
 import { TasteDnaStrip } from "@/components/companion/taste-dna-strip";
@@ -118,6 +120,7 @@ export default function CompanionPage() {
   const [includeDiary, setIncludeDiary] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -838,84 +841,137 @@ export default function CompanionPage() {
                   </div>
                 </div>
               ) : (
-                <div className="space-y-5">
+                <div className="space-y-6">
                   {turns.map((turn) =>
                     turn.role === "USER" ? (
                       <div key={turn.id} className="flex justify-end">
-                        <div className="max-w-[85%] rounded-2xl rounded-br-sm border border-amber-400/35 bg-amber-500/15 px-4 py-3 text-sm text-amber-50">
+                        <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm border border-amber-400/35 bg-gradient-to-br from-amber-500/20 to-amber-500/10 px-4 py-3 text-sm leading-relaxed text-amber-50 shadow-sm">
                           {turn.content}
                         </div>
                       </div>
                     ) : (
-                      <div key={turn.id} className="space-y-3">
-                        <div className="rounded-2xl rounded-bl-sm border border-white/10 bg-[#080b12] p-4">
-                          {/* Metadata & LangGraph Pipeline Trace */}
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {turn.intent && (
-                              <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
-                                {turn.intent.replace(/_/g, " ")}
+                      <div key={turn.id} className="space-y-3.5">
+                        <article className="overflow-hidden rounded-2xl rounded-bl-sm border border-white/[0.1] bg-[#080b12] shadow-lg shadow-black/30">
+                          {/* Concierge Header Bar */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.02] px-4 py-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-amber-400/40 bg-gradient-to-br from-amber-400/25 to-violet-500/20 text-amber-300">
+                                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                               </span>
-                            )}
-                            {turn.excludeWatchedApplied && (
-                              <span className="rounded-full border border-teal-400/35 bg-teal-500/15 px-2 py-0.5 text-[10px] font-bold text-teal-200">
-                                Unseen Only
+                              <span className="text-xs font-extrabold tracking-tight text-white">
+                                CineBridge Concierge
                               </span>
-                            )}
-                            {turn.usedPrivateDiaryContext && (
-                              <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
-                                Diary Context Used
-                              </span>
-                            )}
-                            {turn.pipelineTrace && turn.pipelineTrace.length > 0 && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-mono text-slate-400">
-                                <Cpu className="h-3 w-3 text-violet-300" aria-hidden="true" />
-                                {turn.pipelineTrace.map(formatTraceStep).join(" → ")}
-                              </span>
-                            )}
+                              {turn.intent && (
+                                <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200">
+                                  {turn.intent.replace(/_/g, " ")}
+                                </span>
+                              )}
+                              {turn.excludeWatchedApplied && (
+                                <span className="rounded-full border border-teal-400/35 bg-teal-500/15 px-2 py-0.5 text-[10px] font-bold text-teal-200">
+                                  Unseen Only
+                                </span>
+                              )}
+                              {turn.usedPrivateDiaryContext && (
+                                <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+                                  Diary Context
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              {turn.pipelineTrace && turn.pipelineTrace.length > 0 && (
+                                <span
+                                  title={turn.pipelineTrace.map(formatTraceStep).join(" → ")}
+                                  className="hidden items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-slate-400 sm:inline-flex"
+                                >
+                                  <Cpu className="h-3 w-3 text-violet-300" aria-hidden="true" />
+                                  {turn.pipelineTrace.length} steps verified
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                aria-label="Copy response"
+                                onClick={() => {
+                                  if (typeof navigator !== "undefined" && navigator.clipboard) {
+                                    void navigator.clipboard.writeText(turn.content);
+                                    setCopiedTurnId(turn.id);
+                                    window.setTimeout(() => {
+                                      setCopiedTurnId((prev) => (prev === turn.id ? null : prev));
+                                    }, 1800);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-[10px] font-semibold text-slate-400 transition hover:border-amber-400/40 hover:text-amber-200"
+                              >
+                                {copiedTurnId === turn.id ? (
+                                  <>
+                                    <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                                    Copied
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3 w-3" aria-hidden="true" />
+                                    Copy
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           </div>
 
-                          <p className="mt-2.5 text-sm leading-relaxed text-slate-100">
-                            {turn.content}
-                          </p>
+                          {/* Rich Structured Editorial Body */}
+                          <div className="p-4 sm:p-5">
+                            <AiMessageRenderer
+                              content={turn.content}
+                              recommendations={turn.recommendations}
+                            />
 
-                          {/* Clickable Clarifying Question Quick Replies */}
-                          {turn.clarifyingQuestions && turn.clarifyingQuestions.length > 0 && (
-                            <div className="mt-3 space-y-1.5 border-t border-white/10 pt-3">
-                              <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                                Refine with 1 tap:
-                              </p>
-                              <div className="flex flex-wrap gap-1.5">
-                                {turn.clarifyingQuestions.map((q) => (
-                                  <button
-                                    key={q}
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => {
-                                      setMessage(q);
-                                      chatInputRef.current?.focus();
-                                    }}
-                                    className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-left text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/20"
-                                  >
-                                    {q}
-                                  </button>
-                                ))}
+                            {/* Clickable Clarifying Question Quick Replies */}
+                            {turn.clarifyingQuestions && turn.clarifyingQuestions.length > 0 && (
+                              <div className="mt-4 space-y-2 border-t border-white/10 pt-3.5">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                                  Refine with 1 tap:
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {turn.clarifyingQuestions.map((q) => (
+                                    <button
+                                      key={q}
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setMessage(q);
+                                        chatInputRef.current?.focus();
+                                      }}
+                                      className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-left text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/20"
+                                    >
+                                      {q}
+                                    </button>
+                                  ))}
+                                </div>
                               </div>
-                            </div>
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        </article>
 
                         {/* Feature 3: Rich Poster Recommendation Cards */}
                         {turn.recommendations && turn.recommendations.length > 0 && (
-                          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                            {turn.recommendations.map((rec) => (
-                              <RecommendationCard
-                                key={rec.id}
-                                rec={rec}
-                                inWatchlist={watchlistIds.has(rec.titleId)}
-                                onAddToWatchlist={handleAddToWatchlist}
-                                onMoreLikeThis={handleMoreLikeThis}
-                              />
-                            ))}
+                          <div className="space-y-2.5 pl-1">
+                            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                              <Film className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                              <span>
+                                Grounded Catalog Picks · {turn.recommendations.length}{" "}
+                                {turn.recommendations.length === 1 ? "Title" : "Titles"}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                              {turn.recommendations.map((rec) => (
+                                <RecommendationCard
+                                  key={rec.id}
+                                  rec={rec}
+                                  inWatchlist={watchlistIds.has(rec.titleId)}
+                                  onAddToWatchlist={handleAddToWatchlist}
+                                  onMoreLikeThis={handleMoreLikeThis}
+                                />
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>

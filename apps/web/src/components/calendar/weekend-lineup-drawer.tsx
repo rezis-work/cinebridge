@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { Check, Clock, Film, Loader2, Plus, Sparkles, Users } from "lucide-react";
+import { AiMessageRenderer } from "@/components/companion/ai-message-renderer";
 import { apiRequest, ApiClientError, optimizePosterUrl } from "@/lib/api-client";
 
 interface WeekendPick {
@@ -134,7 +135,11 @@ export function WeekendLineupPanel({
           </div>
         )}
 
-        {summary && <p className="text-xs leading-relaxed text-slate-300">{summary}</p>}
+        {summary && (
+          <div className="rounded-2xl border border-white/[0.08] bg-[#080b12]/80 p-4">
+            <AiMessageRenderer content={summary} recommendations={picks} />
+          </div>
+        )}
 
         {picks.length > 0 && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">

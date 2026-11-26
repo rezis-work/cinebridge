@@ -114,6 +114,7 @@ export class LangGraphCinemaConcierge {
         "4. Respect spoilerSafe=true: never reveal plot twists or endings.",
         "5. If intent is IDENTIFY_MOVIE and candidates don't clearly match the scene, set uncertaintyLevel='HIGH' and ask 2-3 sharp clarifyingQuestions.",
         "6. Pick the best 4 to 6 candidates ordered by personalized fit score (0.0 to 1.0).",
+        "7. FORMATTING FOR assistantMessage: Write like a warm, sharp film curator. NEVER write raw decimals or internal numbers like 'Score: 0.71' or 'vectorScore'. Separate sections with real blank lines (\\n\\n): start with a 1-2 sentence tailored intro, then highlight your top 3 picks as clean numbered lines ('1. **Title** (Year) — 1-2 crisp sentences on the vibe and why it fits'), and finish with a brief 1-sentence closing note. Keep it scannable because visual poster cards appear right below.",
       ].join("\n");
 
       const payload = {
