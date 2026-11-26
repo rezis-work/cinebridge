@@ -488,6 +488,7 @@ export function createApiContainer(
         baseUrl: env.OPENAI_API_BASE_URL,
         model: env.OPENAI_MODEL,
         embeddingModel: env.OPENAI_EMBEDDING_MODEL,
+        embeddingDimensions: env.UPSTASH_VECTOR_DIMENSIONS,
       }),
   );
   container.bind<VectorStoreProvider>(TYPES.VectorStoreProvider).toConstantValue(

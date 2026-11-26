@@ -24,6 +24,7 @@ import {
   type GroundedRecommendation,
   type TitleDetail,
   type TitleSummary,
+  type UserTasteDna,
 } from "@cinebridge/domain";
 import { TYPES } from "../tokens.js";
 import type { AIConfig, AIProvider, AIRepository, VectorStoreProvider } from "../ports/ai.js";
@@ -327,17 +328,108 @@ export class AIMovieCompanionUseCase {
     };
   }
 
+  async getTasteProfile(principal: AuthenticatedPrincipal): Promise<UserTasteDna> {
+    const watchEntries = await this.libraryRepo.listAllWatchEntriesForUser(principal.userId);
+    const genreScores = new Map<string, { slug: string; name: string; weight: number; count: number }>();
+    let watchedCount = 0;
+    let watchlistCount = 0;
+    let favoritesCount = 0;
+    const ratedScores: number[] = [];
+
+    const lovedCandidates: Array<{
+      id: string;
+      title: string;
+      year: number | null;
+      rating: number | null;
+      posterUrl: string | null;
+      rankWeight: number;
+    }> = [];
+    const dislikedTitles: string[] = [];
+
+    for (const entry of watchEntries) {
+      if (entry.status === "WATCHED" || entry.status === "REWATCH") watchedCount += 1;
+      if (entry.status === "WATCH_LATER") watchlistCount += 1;
+      if (entry.isFavorite) favoritesCount += 1;
+      if (typeof entry.rating === "number") ratedScores.push(entry.rating);
+
+      const isLoved = entry.isFavorite || (entry.rating !== null && entry.rating !== undefined && entry.rating >= 4.0);
+      const isDisliked =
+        entry.status === "DROPPED" ||
+        (entry.rating !== null && entry.rating !== undefined && entry.rating <= 2.0);
+
+      if (isLoved && entry.title) {
+        lovedCandidates.push({
+          id: entry.title.id,
+          title: entry.title.canonicalTitle,
+          year: entry.title.releaseYear,
+          rating: entry.rating ?? null,
+          posterUrl: entry.title.posterUrl ?? null,
+          rankWeight: (entry.isFavorite ? 3 : 0) + (entry.rating ?? 3.5),
+        });
+      } else if (isDisliked && entry.title) {
+        dislikedTitles.push(entry.title.canonicalTitle);
+      }
+
+      if (entry.isFavorite || entry.status === "WATCHED" || entry.status === "REWATCH") {
+        const w =
+          (entry.isFavorite ? 3 : 0) +
+          (entry.rating && entry.rating >= 4.5 ? 3 : entry.rating && entry.rating >= 4 ? 2 : 1);
+        for (const g of entry.title?.genres ?? []) {
+          const prev = genreScores.get(g.slug);
+          if (prev) {
+            prev.weight += w;
+            prev.count += 1;
+          } else {
+            genreScores.set(g.slug, { slug: g.slug, name: g.name, weight: w, count: 1 });
+          }
+        }
+      }
+    }
+
+    const topGenres = [...genreScores.values()]
+      .sort((a, b) => b.weight - a.weight || b.count - a.count)
+      .slice(0, 6)
+      .map(({ slug, name, count }) => ({ slug, name, count }));
+
+    const lovedAnchors = lovedCandidates
+      .sort((a, b) => b.rankWeight - a.rankWeight)
+      .slice(0, 6)
+      .map(({ id, title, year, rating, posterUrl }) => ({ id, title, year, rating, posterUrl }));
+
+    const averageRating =
+      ratedScores.length > 0
+        ? Math.round((ratedScores.reduce((s, r) => s + r, 0) / ratedScores.length) * 100) / 100
+        : null;
+
+    return {
+      watchedCount,
+      watchlistCount,
+      favoritesCount,
+      averageRating,
+      topGenres,
+      lovedAnchors,
+      dislikedTitles: dislikedTitles.slice(0, 6),
+      vectorProvider: this.vectorStore.providerId,
+      aiProvider: this.aiProvider.providerId,
+      aiModel: this.aiProvider.modelName,
+    };
+  }
+
   // ========================================================
-  // Hybrid Retrieval Helper (Lexical + Upstash Vector)
+  // Hybrid Retrieval Helper (Lexical + Upstash Vector + Taste Boost)
   // ========================================================
 
   private async retrieveGroundedCandidates(params: {
     queryText: string;
     era?: string | null;
     maxRuntimeMinutes?: number;
+    preferredGenreSlugs?: string[];
+    excludeTitleIds?: Set<string>;
     limit: number;
   }): Promise<Array<{ detail: TitleDetail; vectorScore: number }>> {
     const { yearFrom, yearTo } = parseEraRange(params.era);
+    const exclude = params.excludeTitleIds ?? new Set<string>();
+    const fetchWindow = Math.min(48, Math.max(params.limit * 2, 20));
 
     // 1. Semantic retrieval from Upstash Vector (gracefully degrades if vector store is empty/unavailable)
     const vectorScores = new Map<string, number>();
@@ -345,14 +437,14 @@ export class AIMovieCompanionUseCase {
       const queryEmb = await this.aiProvider.generateEmbedding(params.queryText);
       const vectorHits = await this.vectorStore.query({
         vector: queryEmb.vector,
-        topK: params.limit,
+        topK: fetchWindow,
         namespace: this.aiConfig.vectorNamespace,
       });
       for (const hit of vectorHits) {
         vectorScores.set(hit.id, hit.score);
       }
     } catch {
-      // Resilient degradation to lexical catalog retrieval
+      // Resilient degradation to lexical + taste-genre catalog retrieval
     }
 
     // 2. Lexical retrieval from canonical catalog
@@ -361,18 +453,34 @@ export class AIMovieCompanionUseCase {
       yearFrom,
       yearTo,
       runtimeMax: params.maxRuntimeMinutes,
-      limit: params.limit,
+      limit: fetchWindow,
     });
 
-    // 3. Fallback pool of canonical catalog titles if query was purely mood/descriptive
+    // 3. Taste-genre boosted retrieval from user's favorite genres
+    const tasteGenreMatches =
+      params.preferredGenreSlugs && params.preferredGenreSlugs.length > 0
+        ? (
+            await this.catalogRepo.searchTitles({
+              genres: params.preferredGenreSlugs.slice(0, 3),
+              yearFrom,
+              yearTo,
+              runtimeMax: params.maxRuntimeMinutes,
+              sort: "popularity",
+              limit: fetchWindow,
+            })
+          ).items
+        : [];
+
+    // 4. Fallback pool of popular canonical catalog titles if query was purely mood/descriptive
     const fallbackPool =
-      lexicalMatches.items.length + vectorScores.size < 3
+      lexicalMatches.items.length + vectorScores.size + tasteGenreMatches.length < 6
         ? (
             await this.catalogRepo.searchTitles({
               yearFrom,
               yearTo,
               runtimeMax: params.maxRuntimeMinutes,
-              limit: params.limit,
+              sort: "popularity",
+              limit: fetchWindow,
             })
           ).items
         : [];
@@ -380,10 +488,13 @@ export class AIMovieCompanionUseCase {
     const candidateIds = new Set<string>([
       ...vectorScores.keys(),
       ...lexicalMatches.items.map((t) => t.id),
+      ...tasteGenreMatches.map((t) => t.id),
       ...fallbackPool.map((t) => t.id),
     ]);
 
     const resolved: Array<{ detail: TitleDetail; vectorScore: number }> = [];
+    const excludedFallback: Array<{ detail: TitleDetail; vectorScore: number }> = [];
+
     for (const titleId of candidateIds) {
       const detail = await this.catalogRepo.getTitleDetailById(titleId);
       if (!detail || detail.isTombstoned) continue;
@@ -392,11 +503,25 @@ export class AIMovieCompanionUseCase {
       }
       if (yearFrom && detail.releaseYear && detail.releaseYear < yearFrom) continue;
       if (yearTo && detail.releaseYear && detail.releaseYear > yearTo) continue;
-      resolved.push({
+
+      const entry = {
         detail,
         vectorScore: vectorScores.get(titleId) ?? 0,
-      });
+      };
+      if (exclude.has(titleId)) {
+        excludedFallback.push(entry);
+        continue;
+      }
+      resolved.push(entry);
       if (resolved.length >= params.limit) break;
+    }
+
+    // If user watched almost everything in the tiny test catalog, backfill cleanly
+    if (resolved.length < 3 && excludedFallback.length > 0) {
+      for (const item of excludedFallback) {
+        resolved.push(item);
+        if (resolved.length >= params.limit) break;
+      }
     }
 
     return resolved;
@@ -417,6 +542,7 @@ export class AIMovieCompanionUseCase {
       mood?: string;
       era?: string;
       includePrivateDiary: boolean;
+      excludeWatched?: boolean;
       groupPreferences?: string[];
       spoilerSafe?: boolean;
     },
@@ -447,29 +573,39 @@ export class AIMovieCompanionUseCase {
       );
     }
 
-    // Load user preferences & strictly isolated personal taste summary
-    const account = await this.userRepo.findAccountById(principal.userId);
+    // Load user preferences & strictly isolated personal Taste DNA
+    const [account, tasteDna, watchEntries] = await Promise.all([
+      this.userRepo.findAccountById(principal.userId),
+      this.getTasteProfile(principal),
+      this.libraryRepo.listAllWatchEntriesForUser(principal.userId),
+    ]);
     const countryCode = (input.countryCode ?? account?.preference.countryCode ?? "GE").toUpperCase();
     const userSubs = new Set(
       (account?.preference.selectedStreamingServices ?? []).map((s) => s.toLowerCase()),
     );
 
-    const watchEntries = await this.libraryRepo.listAllWatchEntriesForUser(principal.userId);
-    const favoriteGenres = new Map<string, number>();
-    for (const entry of watchEntries.slice(0, 40)) {
-      if (entry.isFavorite || entry.status === "WATCHED") {
-        for (const g of entry.title?.genres ?? []) {
-          favoriteGenres.set(g.name, (favoriteGenres.get(g.name) ?? 0) + 1);
+    const asksForRewatch = /\brewatch\b|\bwatched\b|\bagain\b|\bfavorites?\b/i.test(sanitizedPrompt);
+    const excludeWatchedApplied =
+      intent !== "IDENTIFY_MOVIE" && (input.excludeWatched ?? true) && !asksForRewatch;
+
+    const watchedTitleIds = new Set<string>();
+    if (excludeWatchedApplied) {
+      for (const entry of watchEntries) {
+        if (entry.status === "WATCHED" || entry.status === "REWATCH" || entry.status === "DROPPED") {
+          watchedTitleIds.add(entry.titleId);
         }
       }
     }
-    const topGenres = [...favoriteGenres.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([g]) => g);
+
+    const topGenreNames = tasteDna.topGenres.map((g) => g.name);
+    const topGenreSlugs = tasteDna.topGenres.map((g) => g.slug);
+    const lovedTitles = tasteDna.lovedAnchors.map((a) =>
+      a.rating ? `${a.title} (${a.rating}★)` : a.title,
+    );
+
     const userTasteSummary =
-      topGenres.length > 0
-        ? `Watched ${watchEntries.length} titles; top genres: ${topGenres.join(", ")}.`
+      topGenreNames.length > 0 || lovedTitles.length > 0
+        ? `Watched ${tasteDna.watchedCount} titles (avg rating ${tasteDna.averageRating ?? "N/A"}★). Top genres: ${topGenreNames.join(", ") || "varied"}. Loved films: ${lovedTitles.join(", ") || "building profile"}.`
         : "New CineBridge member with open film preferences.";
 
     // Private Cinema Diary Context Gate: STRICTLY null unless explicit opt-in consent + request
@@ -489,15 +625,27 @@ export class AIMovieCompanionUseCase {
       }
     }
 
-    // Retrieve verified canonical candidates via hybrid Upstash Vector + lexical search
-    const searchQuery = [sanitizedPrompt, input.mood ?? "", ...(input.groupPreferences ?? [])]
+    // Retrieve verified canonical candidates via hybrid Upstash Vector + lexical + taste-genre search
+    const tasteHint =
+      intent === "PERSONALIZED_RECOMMENDATION" || topGenreNames.length > 0
+        ? topGenreNames.slice(0, 3).join(" ")
+        : "";
+    const searchQuery = [
+      sanitizedPrompt,
+      input.mood ?? "",
+      ...(input.groupPreferences ?? []),
+      tasteHint,
+    ]
       .filter(Boolean)
       .join(" ");
+
     const retrieved = await this.retrieveGroundedCandidates({
       queryText: searchQuery,
       era: input.era,
       maxRuntimeMinutes: input.maxRuntimeMinutes,
-      limit: 12,
+      preferredGenreSlugs: intent === "IDENTIFY_MOVIE" ? undefined : topGenreSlugs,
+      excludeTitleIds: watchedTitleIds,
+      limit: 18,
     });
 
     const detailById = new Map<string, TitleDetail>();
@@ -527,7 +675,12 @@ export class AIMovieCompanionUseCase {
       });
     }
 
-    // Invoke AIProvider to rank & explain verified candidates
+    const recentHistory = (conversation.messages ?? []).slice(-6).map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+
+    // Invoke LangGraph + OpenAI AIProvider to rank & explain verified candidates
     const aiResult = await this.aiProvider.rankAndExplain({
       intent,
       sanitizedUserPrompt: sanitizedPrompt,
@@ -537,6 +690,12 @@ export class AIMovieCompanionUseCase {
       spoilerSafe: spoilerSafeApplied,
       userTasteSummary,
       privateDiarySummary,
+      lovedTitles,
+      dislikedTitles: tasteDna.dislikedTitles,
+      topGenres: topGenreNames,
+      watchedCount: tasteDna.watchedCount,
+      excludeWatched: excludeWatchedApplied,
+      conversationHistory: recentHistory,
       candidates: rankingCandidates,
     });
 
@@ -570,6 +729,8 @@ export class AIMovieCompanionUseCase {
         releaseYear: detail.releaseYear,
         type: detail.type,
         posterUrl: detail.posterUrl,
+        runtimeMinutes: detail.runtimeMinutes ?? null,
+        genres: detail.genres.map((gen) => gen.name),
         score: g.score,
         explanation: g.explanation,
         tradeoffs: g.tradeoffs,
@@ -611,6 +772,11 @@ export class AIMovieCompanionUseCase {
       recommendations,
       usedPrivateDiaryContext,
       spoilerSafeApplied,
+      excludeWatchedApplied,
+      pipelineTrace: [
+        `rag:${this.vectorStore.providerId}`,
+        ...(aiResult.pipelineTrace ?? []),
+      ],
       providerId: this.aiProvider.providerId,
       modelName: this.aiProvider.modelName,
       tokensUsed: totalTokens,
@@ -689,6 +855,7 @@ export class AIMovieCompanionUseCase {
           id: d.id,
           canonicalTitle: d.canonicalTitle,
           releaseYear: d.releaseYear,
+          posterUrl: d.posterUrl ?? null,
           reason: p.explanation,
         };
       }),

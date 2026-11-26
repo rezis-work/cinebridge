@@ -53,6 +53,15 @@ export function createAIRouter(deps: AIRouterDeps): Router {
     }
   });
 
+  router.get("/v1/ai/taste-profile", deps.requireAuth, async (req, res, next) => {
+    try {
+      const profile = await deps.aiUseCase.getTasteProfile(req.principal!);
+      res.status(200).json(profile);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // Grounded Conversational Discovery, Identification & Group Recommendations
   router.post("/v1/ai/chat", deps.requireAuth, async (req, res, next) => {
     try {

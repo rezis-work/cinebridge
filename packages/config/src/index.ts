@@ -45,6 +45,7 @@ export const BaseEnvSchema = z.object({
   UPSTASH_VECTOR_REST_URL: optionalUrl,
   UPSTASH_VECTOR_REST_TOKEN: optionalNonEmptyString,
   UPSTASH_VECTOR_NAMESPACE: z.string().default("catalog-titles"),
+  UPSTASH_VECTOR_DIMENSIONS: z.coerce.number().int().min(32).max(3072).default(1536),
   AI_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(1).max(10000).default(50),
   AI_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(1000).max(5000000).default(100000),
   STRIPE_SECRET_KEY: optionalNonEmptyString,

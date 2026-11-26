@@ -57,12 +57,33 @@ export interface GroundedRecommendation {
   releaseYear: number | null;
   type: "MOVIE" | "SERIES";
   posterUrl: string | null;
+  runtimeMinutes?: number | null;
+  genres?: string[];
   score: number;
   explanation: string;
   tradeoffs: string | null;
   matchesUserSubscription: boolean;
   isGrounded: true;
   createdAt: Date;
+}
+
+export interface UserTasteDna {
+  watchedCount: number;
+  watchlistCount: number;
+  favoritesCount: number;
+  averageRating: number | null;
+  topGenres: Array<{ slug: string; name: string; count: number }>;
+  lovedAnchors: Array<{
+    id: string;
+    title: string;
+    year: number | null;
+    rating: number | null;
+    posterUrl: string | null;
+  }>;
+  dislikedTitles: string[];
+  vectorProvider: string;
+  aiProvider: string;
+  aiModel: string;
 }
 
 export interface EmbeddingRecord {
@@ -86,6 +107,8 @@ export interface AIChatResponse {
   recommendations: GroundedRecommendation[];
   usedPrivateDiaryContext: boolean;
   spoilerSafeApplied: boolean;
+  excludeWatchedApplied?: boolean;
+  pipelineTrace?: string[];
   providerId: string;
   modelName: string;
   tokensUsed: number;
@@ -102,6 +125,7 @@ export interface AICollectionSuggestion {
     id: string;
     canonicalTitle: string;
     releaseYear: number | null;
+    posterUrl?: string | null;
     reason: string;
   }>;
   requiresUserConfirmation: true;

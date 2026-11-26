@@ -57,6 +57,12 @@ export interface AICompanionRankingInput {
   spoilerSafe: boolean;
   userTasteSummary: string;
   privateDiarySummary: string | null;
+  lovedTitles?: string[];
+  dislikedTitles?: string[];
+  topGenres?: string[];
+  watchedCount?: number;
+  excludeWatched?: boolean;
+  conversationHistory?: Array<{ role: "USER" | "ASSISTANT"; content: string }>;
   candidates: Array<{
     titleId: string;
     canonicalTitle: string;
@@ -79,6 +85,7 @@ export interface AICompanionRankingOutput {
     explanation: string;
     tradeoffs: string | null;
   }>;
+  pipelineTrace?: string[];
   promptTokens: number;
   completionTokens: number;
   estimatedCostMicros: number;

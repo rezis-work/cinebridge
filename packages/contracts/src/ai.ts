@@ -26,6 +26,7 @@ export const AIChatRequestSchema = z.object({
   mood: z.string().trim().max(80).optional(),
   era: z.string().trim().max(40).optional(),
   includePrivateDiary: z.boolean().default(false),
+  excludeWatched: z.boolean().default(true),
   groupPreferences: z.array(z.string().trim().min(1).max(160)).max(6).optional(),
   spoilerSafe: z.boolean().optional(),
 });
