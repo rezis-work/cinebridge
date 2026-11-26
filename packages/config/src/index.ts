@@ -81,6 +81,9 @@ export const ApiEnvSchema = BaseEnvSchema.extend({
 export const WorkerEnvSchema = BaseEnvSchema.extend({
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().min(200).default(2000),
   OUTBOX_BATCH_SIZE: z.coerce.number().int().min(1).max(200).default(25),
+  CATALOG_AUTO_SYNC_ENABLED: booleanFromString.default(true),
+  CATALOG_FRESHNESS_INTERVAL_HOURS: z.coerce.number().min(1).max(168).default(12),
+  CATALOG_DEEP_INTERVAL_DAYS: z.coerce.number().min(1).max(30).default(7),
 });
 
 export type ApiEnv = z.infer<typeof ApiEnvSchema>;

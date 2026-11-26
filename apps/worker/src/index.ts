@@ -8,6 +8,7 @@ import {
   type RunProviderSyncUseCase,
 } from "@cinebridge/application";
 import { parseWorkerEnv } from "@cinebridge/config";
+import { CatalogAutoSyncService } from "@cinebridge/db";
 import { createWorkerContainer } from "./container.js";
 import { createCatalogSyncWorker, createDomainEventsWorker } from "./queues.js";
 
@@ -61,9 +62,72 @@ async function main() {
 
   pino.info({ intervalMs: env.OUTBOX_POLL_INTERVAL_MS }, "CineBridge worker started");
 
+  // ========================================================
+  // Automated Scheduled Catalog Sync + Credits Backfill + Vector Indexing
+  // ========================================================
+  let isCatalogSyncing = false;
+  let initialSyncTimer: NodeJS.Timeout | null = null;
+  let freshnessSyncTimer: NodeJS.Timeout | null = null;
+  let deepSyncTimer: NodeJS.Timeout | null = null;
+
+  if (prisma && env.CATALOG_AUTO_SYNC_ENABLED && env.NODE_ENV !== "test") {
+    const autoSync = new CatalogAutoSyncService(prisma, {
+      tmdbApiKey: env.TMDB_API_KEY,
+      tmdbBaseUrl: env.TMDB_API_BASE_URL,
+      tvmazeBaseUrl: env.TVMAZE_API_BASE_URL,
+      openaiApiKey: env.OPENAI_API_KEY,
+      openaiEmbeddingModel: env.OPENAI_EMBEDDING_MODEL,
+      upstashVectorUrl: env.UPSTASH_VECTOR_REST_URL,
+      upstashVectorToken: env.UPSTASH_VECTOR_REST_TOKEN,
+      upstashVectorNamespace: env.UPSTASH_VECTOR_NAMESPACE,
+      upstashVectorDimensions: env.UPSTASH_VECTOR_DIMENSIONS,
+      log: (msg, meta) => pino.info(meta ?? {}, `[CatalogAutoSync] ${msg}`),
+    });
+
+    const runLockedSync = async (mode: "freshness" | "deep") => {
+      if (isCatalogSyncing) {
+        pino.info({ mode }, "Skipping catalog auto-sync tick: another sync is already running");
+        return;
+      }
+      isCatalogSyncing = true;
+      try {
+        const summary =
+          mode === "freshness"
+            ? await autoSync.runFreshnessSync()
+            : await autoSync.runDeepExpansionSync();
+        pino.info(summary, `Scheduled ${mode} catalog sync finished`);
+      } catch (err) {
+        pino.error({ err, mode }, `Scheduled ${mode} catalog sync failed`);
+      } finally {
+        isCatalogSyncing = false;
+      }
+    };
+
+    const freshnessMs = Math.round(env.CATALOG_FRESHNESS_INTERVAL_HOURS * 3_600_000);
+    const deepMs = Math.round(env.CATALOG_DEEP_INTERVAL_DAYS * 86_400_000);
+
+    // Run an initial freshness + backfill + vector embed pass 25s after worker startup
+    initialSyncTimer = setTimeout(() => void runLockedSync("freshness"), 25_000);
+    freshnessSyncTimer = setInterval(() => void runLockedSync("freshness"), freshnessMs);
+    deepSyncTimer = setInterval(() => void runLockedSync("deep"), deepMs);
+
+    pino.info(
+      {
+        freshnessIntervalHours: env.CATALOG_FRESHNESS_INTERVAL_HOURS,
+        deepIntervalDays: env.CATALOG_DEEP_INTERVAL_DAYS,
+        hasTmdbKey: Boolean(env.TMDB_API_KEY),
+        hasUpstashVector: Boolean(env.UPSTASH_VECTOR_REST_URL && env.UPSTASH_VECTOR_REST_TOKEN),
+      },
+      "Scheduled catalog auto-sync enabled",
+    );
+  }
+
   const shutdown = async (signal: string) => {
     pino.info({ signal }, "Shutting down CineBridge worker");
     clearInterval(pollTimer);
+    if (initialSyncTimer) clearTimeout(initialSyncTimer);
+    if (freshnessSyncTimer) clearInterval(freshnessSyncTimer);
+    if (deepSyncTimer) clearInterval(deepSyncTimer);
     await domainWorker.close();
     await catalogSyncWorker.close();
     if (domainQueue) await domainQueue.close();

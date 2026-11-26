@@ -228,6 +228,8 @@ export interface SearchCatalogResult {
 
 @injectable()
 export class SearchCatalogUseCase {
+  private readonly recentExternalQueries = new Map<string, number>();
+
   constructor(
     @inject(TYPES.CatalogRepository) private readonly catalogRepo: CatalogRepository,
     @inject(TYPES.CatalogProviderRegistry) private readonly registry: CatalogProviderRegistry,
@@ -378,7 +380,7 @@ export class SearchCatalogUseCase {
       const tmdbExt = detail.externalIdentifiers.find((e) => e.provider === "tmdb");
       const tvmazeExt = detail.externalIdentifiers.find((e) => e.provider === "tvmaze");
 
-      if (detail.type === "MOVIE" && tmdbExt) {
+      if (detail.type === "MOVIE" && tmdbExt && /^\d+$/.test(tmdbExt.externalId)) {
         const tmdb = this.registry.getMovieProvider("tmdb");
         const enriched = await tmdb.getMovieByExternalId(tmdbExt.externalId);
         if (enriched) {
@@ -407,23 +409,82 @@ export class SearchCatalogUseCase {
   ): Promise<SearchCatalogResult> {
     const sources = new Set<string>(["local_catalog"]);
     const degradedSources: DegradedSourceNotice[] = [];
+    const trimmedQuery = params.q?.trim() ?? "";
 
-    // Optionally enrich from external providers when explicitly requested or local cache is sparse
-    if (params.includeExternal && params.q && params.q.trim().length >= 2) {
+    // 1. Check local Postgres catalog first
+    let page = await this.catalogRepo.searchTitles(params);
+
+    // 2. Live Search-Through & Auto-Ingest:
+    //    Runs when explicitly requested (`includeExternal=true`), OR automatically when
+    //    local results are sparse (`0` matches, or `< 4` matches outside test mode on page 1)
+    const cacheKey = `${params.type ?? "ALL"}:${trimmedQuery.toLowerCase()}`;
+    const lastFetchedAt = this.recentExternalQueries.get(cacheKey) ?? 0;
+    const isFreshInCache = Date.now() - lastFetchedAt < 10 * 60_000;
+
+    const autoSparseTrigger =
+      trimmedQuery.length >= 2 &&
+      (params.page ?? 1) === 1 &&
+      !params.cursor &&
+      !params.genres?.length &&
+      !params.yearFrom &&
+      !params.yearTo &&
+      !isFreshInCache &&
+      (page.totalCount === 0 || (process.env.NODE_ENV !== "test" && page.totalCount < 4));
+
+    const shouldFetchExternal =
+      trimmedQuery.length >= 2 && (Boolean(params.includeExternal) || autoSparseTrigger);
+
+    if (shouldFetchExternal) {
+      if (!params.includeExternal) {
+        this.recentExternalQueries.set(cacheKey, Date.now());
+        if (this.recentExternalQueries.size > 500) {
+          const oldest = this.recentExternalQueries.keys().next().value;
+          if (oldest) this.recentExternalQueries.delete(oldest);
+        }
+      }
+
       const external = await this.registry.searchExternal({
-        query: params.q.trim(),
+        query: trimmedQuery,
         type: params.type,
         limit: Math.min(params.limit, 10),
       });
       for (const s of external.sources) sources.add(s);
       degradedSources.push(...external.degradedSources);
 
+      const newlyCreated: Array<{ provider: string; externalId: string; type: TitleType }> = [];
       for (const record of external.records) {
-        await this.syncItem.execute(record);
+        const res = await this.syncItem.execute(record);
+        if (res.action === "created") {
+          newlyCreated.push({
+            provider: record.provider,
+            externalId: record.externalId,
+            type: record.type,
+          });
+        }
+      }
+
+      // Immediately hydrate full actors, directors & runtime for top 3 newly discovered titles
+      for (const created of newlyCreated.slice(0, 3)) {
+        try {
+          if (created.type === "MOVIE" && created.provider === "tmdb") {
+            const tmdb = this.registry.getMovieProvider("tmdb");
+            const full = await tmdb.getMovieByExternalId(created.externalId);
+            if (full) await this.syncItem.execute(full);
+          } else if (created.type === "SERIES" && created.provider === "tvmaze") {
+            const tvmaze = this.registry.getTVProvider("tvmaze");
+            const full = await tvmaze.getSeriesByExternalId(created.externalId);
+            if (full) await this.syncItem.execute(full);
+          }
+        } catch {
+          // Non-fatal: enrichTitleIfSparse() will also hydrate on title detail open
+        }
+      }
+
+      if (external.records.length > 0) {
+        page = await this.catalogRepo.searchTitles(params);
       }
     }
 
-    const page = await this.catalogRepo.searchTitles(params);
     const attributions = new Set<string>();
     for (const item of page.items) {
       for (const attr of item.attributions) attributions.add(attr);
