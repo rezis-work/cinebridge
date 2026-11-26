@@ -388,6 +388,7 @@ export function FeedComposer({
                 <img
                   src={optimizePosterUrl(attachedTitle.posterUrl, "w185")!}
                   alt={attachedTitle.canonicalTitle}
+                  decoding="async"
                   className="h-full w-full object-cover"
                 />
               ) : (
@@ -468,6 +469,8 @@ export function FeedComposer({
                       <img
                         src={optimizePosterUrl(m.posterUrl, "w185")!}
                         alt={m.canonicalTitle}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover"
                       />
                     ) : (

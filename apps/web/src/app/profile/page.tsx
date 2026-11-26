@@ -34,7 +34,7 @@ import {
   Users,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
-import { apiRequest, formatMinorCurrency } from "@/lib/api-client";
+import { apiRequest, formatMinorCurrency, optimizePosterUrl } from "@/lib/api-client";
 
 type ProfileTab = "overview" | "watchlist" | "diary" | "milestones" | "settings";
 
@@ -747,9 +747,11 @@ function ProfilePageContent() {
                       <div className="relative aspect-[2/3] w-full bg-slate-900">
                         {entry.title?.posterUrl ? (
                           <img
-                            src={entry.title.posterUrl}
+                            src={optimizePosterUrl(entry.title.posterUrl, "w342") ?? entry.title.posterUrl}
                             alt={entry.title.canonicalTitle}
-                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                           />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center text-slate-600">
@@ -1006,8 +1008,10 @@ function ProfilePageContent() {
                   >
                     {entry.title?.posterUrl ? (
                       <img
-                        src={entry.title.posterUrl}
+                        src={optimizePosterUrl(entry.title.posterUrl, "w185") ?? entry.title.posterUrl}
                         alt={entry.title.canonicalTitle}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover"
                       />
                     ) : (
@@ -1118,8 +1122,10 @@ function ProfilePageContent() {
                   <div className="aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-lg bg-slate-900">
                     {visit.title?.posterUrl ? (
                       <img
-                        src={visit.title.posterUrl}
+                        src={optimizePosterUrl(visit.title.posterUrl, "w185") ?? visit.title.posterUrl}
                         alt={visit.title.canonicalTitle}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover"
                       />
                     ) : (

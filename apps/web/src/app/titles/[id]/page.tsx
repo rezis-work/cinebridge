@@ -39,6 +39,7 @@ import {
   apiRequest,
   formatMinorCurrency,
   formatShortDate,
+  optimizePosterUrl,
 } from "@/lib/api-client";
 import type {
   AvailabilityResponseDto,
@@ -461,10 +462,11 @@ export default function TitleDetailPage() {
         <div className="absolute inset-0">
           {heroArt ? (
             <img
-              src={heroArt}
+              src={optimizePosterUrl(heroArt, "w780") ?? heroArt}
               alt=""
               aria-hidden="true"
-              className="h-full w-full object-cover object-center opacity-35 scale-[1.03]"
+              decoding="async"
+              className="h-full w-full object-cover object-center opacity-35"
             />
           ) : (
             <div className="h-full w-full bg-gradient-to-br from-amber-500/15 via-slate-900 to-[#06070b]" />
@@ -480,8 +482,9 @@ export default function TitleDetailPage() {
             <div className="overflow-hidden rounded-2xl border border-white/15 bg-slate-900 shadow-2xl shadow-black/80 ring-1 ring-amber-400/20">
               {detail.posterUrl ? (
                 <img
-                  src={detail.posterUrl}
+                  src={optimizePosterUrl(detail.posterUrl, "w500") ?? detail.posterUrl}
                   alt={`${detail.canonicalTitle} poster`}
+                  decoding="async"
                   className="aspect-[2/3] w-full object-cover"
                 />
               ) : (
@@ -1098,10 +1101,11 @@ export default function TitleDetailPage() {
                   <div className="aspect-[4/5] w-full overflow-hidden bg-slate-900">
                     {c.person.profileImageUrl ? (
                       <img
-                        src={c.person.profileImageUrl}
+                        src={optimizePosterUrl(c.person.profileImageUrl, "w185") ?? c.person.profileImageUrl}
                         alt={c.person.canonicalName}
                         loading="lazy"
-                        className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-105"
+                        decoding="async"
+                        className="h-full w-full object-cover object-top transition-transform duration-200 group-hover:scale-105"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950 text-lg font-bold text-slate-500">
@@ -1158,10 +1162,11 @@ export default function TitleDetailPage() {
                 <div className="aspect-[2/3] w-full bg-slate-900">
                   {rel.posterUrl ? (
                     <img
-                      src={rel.posterUrl}
+                      src={optimizePosterUrl(rel.posterUrl, "w342") ?? rel.posterUrl}
                       alt={rel.canonicalTitle}
                       loading="lazy"
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-slate-600">

@@ -51,6 +51,7 @@ export function SpotlightHero({
   useEffect(() => {
     if (spotlight.length <= 1 || paused) return;
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       setActiveIndex((prev) => (prev + 1) % spotlight.length);
     }, 8000);
     return () => clearInterval(timer);
@@ -64,7 +65,8 @@ export function SpotlightHero({
 
   const inWatchlist = watchlistIds.has(active.id);
   const isSaving = savingWatchlistId === active.id;
-  const heroArt = active.backdropUrl ?? active.posterUrl;
+  const rawHeroArt = active.backdropUrl ?? active.posterUrl;
+  const heroArt = optimizePosterUrl(rawHeroArt, "w780") ?? rawHeroArt;
 
   return (
     <section

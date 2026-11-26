@@ -143,7 +143,7 @@ export function Navbar() {
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#06070b]/95 lg:bg-[#06070b]/85 lg:backdrop-blur-md"
+      className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#06070b]"
     >
       <a href="#main-content" className="skip-link">
         Skip to main content

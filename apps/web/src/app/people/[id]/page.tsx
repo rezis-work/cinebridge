@@ -19,7 +19,7 @@ import {
   User,
 } from "lucide-react";
 import { AttributionBar } from "@/components/ui";
-import { apiRequest } from "@/lib/api-client";
+import { apiRequest, optimizePosterUrl } from "@/lib/api-client";
 
 interface PersonCreditDto {
   creditId: string;
@@ -267,10 +267,11 @@ export default function PersonProfilePage() {
         <div className="absolute inset-0">
           {heroBackdrop ? (
             <img
-              src={heroBackdrop}
+              src={optimizePosterUrl(heroBackdrop, "w500") ?? heroBackdrop}
               alt=""
               aria-hidden="true"
-              className="h-full w-full object-cover object-center opacity-25 blur-[2px] scale-[1.03]"
+              decoding="async"
+              className="h-full w-full object-cover object-center opacity-20"
             />
           ) : (
             <div className="h-full w-full bg-gradient-to-br from-amber-500/15 via-slate-900 to-[#06070b]" />
@@ -286,8 +287,9 @@ export default function PersonProfilePage() {
             <div className="overflow-hidden rounded-2xl border border-white/15 bg-slate-900 shadow-2xl shadow-black/80 ring-1 ring-amber-400/25">
               {person.profileImageUrl ? (
                 <img
-                  src={person.profileImageUrl}
+                  src={optimizePosterUrl(person.profileImageUrl, "w342") ?? person.profileImageUrl}
                   alt={person.canonicalName}
+                  decoding="async"
                   className="aspect-[3/4] w-full object-cover object-top"
                 />
               ) : (
@@ -464,10 +466,11 @@ export default function PersonProfilePage() {
                 <div className="relative aspect-[2/3] w-full overflow-hidden bg-slate-900">
                   {credit.title.posterUrl ? (
                     <img
-                      src={credit.title.posterUrl}
+                      src={optimizePosterUrl(credit.title.posterUrl, "w342") ?? credit.title.posterUrl}
                       alt={credit.title.canonicalTitle}
                       loading="lazy"
-                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-slate-600">
@@ -581,9 +584,10 @@ export default function PersonProfilePage() {
                 <div className="aspect-[2/3] w-11 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-slate-900">
                   {credit.title.posterUrl ? (
                     <img
-                      src={credit.title.posterUrl}
+                      src={optimizePosterUrl(credit.title.posterUrl, "w185") ?? credit.title.posterUrl}
                       alt={credit.title.canonicalTitle}
                       loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -647,10 +651,11 @@ export default function PersonProfilePage() {
                   <div className="relative aspect-[2/3] w-full overflow-hidden bg-slate-900">
                     {ext.posterUrl ? (
                       <img
-                        src={ext.posterUrl}
+                        src={optimizePosterUrl(ext.posterUrl, "w342") ?? ext.posterUrl}
                         alt={ext.title}
                         loading="lazy"
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        decoding="async"
+                        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-slate-600">

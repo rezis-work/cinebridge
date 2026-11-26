@@ -839,6 +839,8 @@ export default function DiaryVisitDetailPage() {
           <img
             src={data.visit.approvedCoverUrl}
             alt="Approved cinema visit cover"
+            loading="lazy"
+            decoding="async"
             className="max-h-96 w-full object-cover"
           />
         </section>
@@ -931,6 +933,7 @@ export default function DiaryVisitDetailPage() {
           <img
             src={lightboxUrl}
             alt="Cinema memory full view"
+            decoding="async"
             className="max-h-[85vh] max-w-full rounded-2xl border border-white/15 object-contain"
             onClick={(e) => e.stopPropagation()}
           />

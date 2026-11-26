@@ -784,6 +784,8 @@ export default function CollectionDetailPage() {
                     <img
                       src={optimizePosterUrl(rouletteItem.title.posterUrl, "w185")!}
                       alt={rouletteItem.title.canonicalTitle}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   ) : (
