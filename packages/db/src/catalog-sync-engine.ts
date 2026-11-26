@@ -706,10 +706,10 @@ export class CatalogAutoSyncService {
       where: { isTombstoned: false },
       include: {
         genres: { include: { genre: true } },
-        credits: { include: { person: true }, take: 8, orderBy: { billingOrder: "asc" } },
+        credits: { include: { person: true }, take: 6, orderBy: { billingOrder: "asc" } },
       },
-      orderBy: [{ createdAt: "desc" }, { popularityScore: "desc" }],
-      take: 1500,
+      orderBy: [{ updatedAt: "desc" }],
+      take: 200,
     });
 
     const pending: Array<{
@@ -800,34 +800,33 @@ export class CatalogAutoSyncService {
         break;
       }
 
-      await Promise.all(
-        batch.map((item) =>
-          this.prisma.embeddingRecord.upsert({
-            where: {
-              targetType_targetId_namespace: {
-                targetType: "TITLE",
-                targetId: item.id,
-                namespace,
-              },
-            },
-            create: {
+      // Sequential upserts to stay feather-light on small Postgres VMs
+      for (const item of batch) {
+        await this.prisma.embeddingRecord.upsert({
+          where: {
+            targetType_targetId_namespace: {
               targetType: "TITLE",
               targetId: item.id,
-              provider: "upstash-vector",
               namespace,
-              modelName: model,
-              dimensions,
-              contentHash: item.contentHash,
             },
-            update: {
-              provider: "upstash-vector",
-              modelName: model,
-              dimensions,
-              contentHash: item.contentHash,
-            },
-          }),
-        ),
-      );
+          },
+          create: {
+            targetType: "TITLE",
+            targetId: item.id,
+            provider: "upstash-vector",
+            namespace,
+            modelName: model,
+            dimensions,
+            contentHash: item.contentHash,
+          },
+          update: {
+            provider: "upstash-vector",
+            modelName: model,
+            dimensions,
+            contentHash: item.contentHash,
+          },
+        });
+      }
 
       indexed += batch.length;
     }
@@ -883,11 +882,11 @@ export class CatalogAutoSyncService {
         }
       }
 
-      const movies = await this.upsertTmdbMovieIds([...movieIds], 45);
-      const series = await this.upsertTmdbSeriesIds([...seriesIds], 20);
-      const scheduleEpisodesSynced = await this.syncTvMazeUpcomingSchedule(7);
-      const creditsBackfilled = await this.backfillMissingCredits(35);
-      const vectorsIndexed = await this.indexNewVectorsIncremental(160);
+      const movies = await this.upsertTmdbMovieIds([...movieIds], 20);
+      const series = await this.upsertTmdbSeriesIds([...seriesIds], 10);
+      const scheduleEpisodesSynced = await this.syncTvMazeUpcomingSchedule(5);
+      const creditsBackfilled = await this.backfillMissingCredits(15);
+      const vectorsIndexed = await this.indexNewVectorsIncremental(60);
       const totalCatalogTitles = await this.prisma.title.count({ where: { isTombstoned: false } });
       const durationMs = Date.now() - t0;
 
@@ -999,10 +998,10 @@ export class CatalogAutoSyncService {
         }
       }
 
-      const movies = await this.upsertTmdbMovieIds([...movieIds], 60);
-      const series = await this.upsertTmdbSeriesIds([...seriesIds], 20);
-      const creditsBackfilled = await this.backfillMissingCredits(50);
-      const vectorsIndexed = await this.indexNewVectorsIncremental(200);
+      const movies = await this.upsertTmdbMovieIds([...movieIds], 30);
+      const series = await this.upsertTmdbSeriesIds([...seriesIds], 10);
+      const creditsBackfilled = await this.backfillMissingCredits(20);
+      const vectorsIndexed = await this.indexNewVectorsIncremental(80);
       const totalCatalogTitles = await this.prisma.title.count({ where: { isTombstoned: false } });
       const durationMs = Date.now() - t0;
 

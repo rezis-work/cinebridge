@@ -106,8 +106,8 @@ async function main() {
     const freshnessMs = Math.round(env.CATALOG_FRESHNESS_INTERVAL_HOURS * 3_600_000);
     const deepMs = Math.round(env.CATALOG_DEEP_INTERVAL_DAYS * 86_400_000);
 
-    // Run an initial freshness + backfill + vector embed pass 25s after worker startup
-    initialSyncTimer = setTimeout(() => void runLockedSync("freshness"), 25_000);
+    // Wait 10 minutes after boot before first automatic freshness sync so deploys stay gentle on DB
+    initialSyncTimer = setTimeout(() => void runLockedSync("freshness"), 10 * 60_000);
     freshnessSyncTimer = setInterval(() => void runLockedSync("freshness"), freshnessMs);
     deepSyncTimer = setInterval(() => void runLockedSync("deep"), deepMs);
 
