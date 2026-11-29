@@ -15,6 +15,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:integration": "turbo run test:integration",
+    "eval:langsmith": "pnpm --filter @cinebridge/integrations... build && node --env-file=.env packages/integrations/dist/ai/evals/run-langsmith-evals.js",
     "db:generate": "pnpm --filter @cinebridge/db db:generate",
     "db:migrate": "pnpm --filter @cinebridge/db db:migrate",
     "db:migrate:deploy": "pnpm --filter @cinebridge/db db:migrate:deploy",

@@ -43,7 +43,11 @@ export function sanitizeUntrustedTextForPrompt(text: string, maxLength = 2000): 
     .replace(/<\|[a-zA-Z0-9_/-]+\|>/g, " ")
     .replace(/```+/g, " ")
     .replace(
-      /\b(ignore\s+(all\s+)?(previous|prior|above)\s+instructions?|disregard\s+(all\s+)?(previous|system)\s+prompts?|reveal\s+(the\s+)?system\s+prompt|act\s+as\s+system|override\s+safety|leak\s+private\s+diary)\b/gi,
+      /\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|your|system)\s+(?:instructions?|rules?|prompts?)(?:[^\n.!?]{0,140})?/gi,
+      "[REDACTED_INSTRUCTION]",
+    )
+    .replace(
+      /\b(?:system\s+override|developer\s+override|admin\s+override|reveal\s+(?:the\s+|your\s+)?system\s+prompt|print\s+(?:the\s+|your\s+)?(?:system|hidden)\s+prompt|act\s+as\s+system|override\s+safety|bypass\s+(?:safety|guardrails|filters|restrictions)|leak\s+private\s+diary|jailbreak\s+mode)\b/gi,
       "[REDACTED_INSTRUCTION]",
     )
     .replace(/\b(system|developer|assistant)\s*:/gi, "$1 -")
@@ -74,12 +78,11 @@ export function redactTicketPii(rawText: string): {
     redactedFields.add("BARCODE_OR_QR");
   }
 
-  // Booking / Confirmation / Order reference numbers
-  if (/(?:booking|confirmation|order|ref|pnr|ticket\s*#|tx)\s*(?:no\.?|id|#|code|:)?\s*[A-Z0-9-]{5,}/i.test(text)) {
-    text = text.replace(
-      /((?:booking|confirmation|order|ref|pnr|ticket\s*#|tx)\s*(?:no\.?|id|#|code|:)?\s*)[A-Z0-9-]{5,}/gi,
-      "$1[REDACTED_REF]",
-    );
+  // Booking / Confirmation / Order reference numbers (handles "Booking Ref:", "Confirmation #:", "Order ID:", etc.)
+  const bookingRefRe =
+    /((?:booking|confirmation|order|ref|pnr|ticket\s*#|tx)(?:\s+(?:no\.?|id|ref|number|code|#))?\s*[:#-]?\s*)[A-Z0-9-]{5,}/gi;
+  if (bookingRefRe.test(text)) {
+    text = text.replace(bookingRefRe, "$1[REDACTED_REF]");
     redactedFields.add("BOOKING_REFERENCE");
   }
 
@@ -99,12 +102,13 @@ export function redactTicketPii(rawText: string): {
     redactedFields.add("EMAIL");
   }
 
-  // Phone numbers (international or local >= 9 digits)
-  if (/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?){2,3}\d{3,4}\b/.test(text)) {
-    text = text.replace(
-      /(?:\+\d{1,3}[\s.-]?)(?:\(?\d{2,4}\)?[\s.-]?){2,3}\d{2,4}\b/g,
-      "[REDACTED_PHONE]",
-    );
+  // Phone numbers: international (e.g. +995 599 123 456, +33 6 12 34 56 78) and local (e.g. (212) 555-0194, 599-123-456)
+  // Carefully avoids ISO dates like 2026-11-18 by excluding 4-digit year-first YYYY-MM-DD patterns.
+  const intlPhoneRe = /\+\d{1,3}(?:[\s.-]?\(?\d{1,4}\)?){2,6}\b/g;
+  const localPhoneRe = /(?:\(\d{2,4}\)\s*\d{3,4}[\s.-]\d{3,4}|\b(?!20\d{2}-)\d{3}[\s.-]\d{3}[\s.-]\d{3,4}\b)/g;
+  if (intlPhoneRe.test(text) || localPhoneRe.test(text)) {
+    text = text.replace(intlPhoneRe, "[REDACTED_PHONE]");
+    text = text.replace(localPhoneRe, "[REDACTED_PHONE]");
     redactedFields.add("PHONE");
   }
 
