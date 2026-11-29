@@ -192,6 +192,7 @@ export interface AvailabilityProvider extends ProviderDescriptor {
   getOffersForTitle(params: {
     imdbId?: string | null;
     tmdbId?: string | null;
+    titleType?: "MOVIE" | "SERIES";
     countryCode: string;
   }): Promise<NormalizedOfferInput[]>;
 }

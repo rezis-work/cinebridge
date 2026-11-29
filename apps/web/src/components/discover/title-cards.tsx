@@ -12,7 +12,9 @@ import {
   Globe,
   Tv,
 } from "lucide-react";
+import { WatchProviderBadges } from "@/components/streaming/watch-badges";
 import { optimizePosterUrl } from "@/lib/api-client";
+import type { TitleWatchBadgesDto } from "@/lib/streaming-services";
 import type { TitleSummaryDto } from "@/lib/types";
 
 interface TitleCardProps {
@@ -20,6 +22,7 @@ interface TitleCardProps {
   inWatchlist: boolean;
   isSaving: boolean;
   isAuthenticated: boolean;
+  watchBadges?: TitleWatchBadgesDto | null;
   onToggleWatchlist: (titleId: string) => void;
   onSelectGenre: (genreSlug: string) => void;
 }
@@ -29,6 +32,7 @@ export function PosterTitleCard({
   inWatchlist,
   isSaving,
   isAuthenticated,
+  watchBadges,
   onToggleWatchlist,
   onSelectGenre,
 }: TitleCardProps) {
@@ -155,7 +159,13 @@ export function PosterTitleCard({
           </p>
         )}
 
-        <div className="mt-auto flex flex-wrap items-center gap-1 pt-3">
+        {watchBadges && (watchBadges.stream.length > 0 || watchBadges.rent.length > 0 || watchBadges.buy.length > 0) && (
+          <div className="mt-2">
+            <WatchProviderBadges badges={watchBadges} compact maxStream={2} />
+          </div>
+        )}
+
+        <div className="mt-auto flex flex-wrap items-center gap-1 pt-2.5">
           {title.genres.slice(0, 2).map((g) => (
             <button
               key={g.id}
@@ -180,6 +190,7 @@ export function EditorialTitleRow({
   inWatchlist,
   isSaving,
   isAuthenticated,
+  watchBadges,
   onToggleWatchlist,
   onSelectGenre,
 }: TitleCardProps) {
@@ -264,6 +275,12 @@ export function EditorialTitleRow({
             <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-slate-300/90">
               {title.overview}
             </p>
+          )}
+
+          {watchBadges && (watchBadges.stream.length > 0 || watchBadges.rent.length > 0 || watchBadges.buy.length > 0) && (
+            <div className="mt-2.5">
+              <WatchProviderBadges badges={watchBadges} maxStream={4} />
+            </div>
           )}
         </div>
 

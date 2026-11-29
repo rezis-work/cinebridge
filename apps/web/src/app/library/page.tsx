@@ -14,6 +14,7 @@ import {
   Hourglass,
   LayoutGrid,
   List,
+  Play,
   RotateCcw,
   Search,
   Sparkles,
@@ -26,6 +27,7 @@ import { ImportHistoryModal } from "@/components/library/import-history-modal";
 import { LibraryCard } from "@/components/library/library-card";
 import { TasteInsights } from "@/components/library/taste-insights";
 import { TonightPicker } from "@/components/library/tonight-picker";
+import { MySubscriptionsModal } from "@/components/streaming/my-subscriptions-modal";
 import {
   formatDaysEquivalent,
   formatDuration,
@@ -40,6 +42,10 @@ import {
 } from "@/components/library/types";
 import { apiRequest } from "@/lib/api-client";
 import { getCookie, setPreferenceCookie } from "@/lib/cookies";
+import {
+  fetchBatchAvailability,
+  type TitleWatchBadgesDto,
+} from "@/lib/streaming-services";
 
 type SortMode =
   | "UPDATED_DESC"
@@ -58,10 +64,14 @@ interface ToastState {
 }
 
 export default function LibraryPage() {
-  const { account, loading: authLoading } = useAuth();
+  const { account, loading: authLoading, country, selectedStreamingServices } = useAuth();
 
   // Data state
   const [entries, setEntries] = useState<WatchEntryDto[]>([]);
+  const [availabilityByTitle, setAvailabilityByTitle] = useState<
+    Record<string, TitleWatchBadgesDto>
+  >({});
+  const [loadingAvail, setLoadingAvail] = useState(false);
   const [stats, setStats] = useState<WatchStatsDto | null>(null);
   const [collections, setCollections] = useState<CollectionSummaryDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -71,6 +81,8 @@ export default function LibraryPage() {
   const [showInsights, setShowInsights] = useState(true);
   const [showTonightPicker, setShowTonightPicker] = useState(true);
   const [importOpen, setImportOpen] = useState(false);
+  const [subsModalOpen, setSubsModalOpen] = useState(false);
+  const [activateStreamableAfterSave, setActivateStreamableAfterSave] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   // Filters & view state
@@ -79,6 +91,7 @@ export default function LibraryPage() {
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("ALL");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [streamableTonightOnly, setStreamableTonightOnly] = useState(false);
   const [ratingFilter, setRatingFilter] = useState<RatingFilter>("ALL");
   const [genreFilter, setGenreFilter] = useState("");
   const [maxRuntimeFilter, setMaxRuntimeFilter] = useState<number | null>(null);
@@ -218,11 +231,51 @@ export default function LibraryPage() {
     return [...map.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [entries]);
 
+  // Batch-load live streaming availability for library & watchlist titles
+  const entryTitleIdsKey = useMemo(
+    () =>
+      entries
+        .slice(0, 48)
+        .map((e) => e.titleId)
+        .join(","),
+    [entries],
+  );
+
+  useEffect(() => {
+    if (!entryTitleIdsKey) return;
+    const ids = entryTitleIdsKey.split(",").filter(Boolean);
+    const controller = new AbortController();
+    setLoadingAvail(true);
+    void fetchBatchAvailability({
+      titleIds: ids,
+      country,
+      services: selectedStreamingServices,
+      enrichMissing: true,
+      signal: controller.signal,
+    })
+      .then((byTitle) => {
+        if (!controller.signal.aborted) {
+          setAvailabilityByTitle(byTitle);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingAvail(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [entryTitleIdsKey, country, selectedStreamingServices]);
+
   const filteredEntries = useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
     const list = entries.filter((entry) => {
       if (statusFilter && entry.status !== statusFilter) return false;
       if (favoritesOnly && !entry.isFavorite) return false;
+      if (streamableTonightOnly && selectedStreamingServices.length > 0) {
+        if (!availabilityByTitle[entry.titleId]?.streamableOnMyApps) return false;
+      }
       if (typeFilter !== "ALL" && entry.title?.type !== typeFilter) return false;
       if (ratingFilter === "HIGH" && (entry.rating === null || entry.rating < 4)) return false;
       if (ratingFilter === "UNRATED" && entry.rating !== null) return false;
@@ -269,6 +322,9 @@ export default function LibraryPage() {
     entries,
     statusFilter,
     favoritesOnly,
+    streamableTonightOnly,
+    selectedStreamingServices.length,
+    availabilityByTitle,
     typeFilter,
     ratingFilter,
     genreFilter,
@@ -287,6 +343,7 @@ export default function LibraryPage() {
       searchQuery.trim() ||
       typeFilter !== "ALL" ||
       favoritesOnly ||
+      streamableTonightOnly ||
       ratingFilter !== "ALL" ||
       genreFilter ||
       maxRuntimeFilter !== null,
@@ -297,6 +354,7 @@ export default function LibraryPage() {
     setSearchQuery("");
     setTypeFilter("ALL");
     setFavoritesOnly(false);
+    setStreamableTonightOnly(false);
     setRatingFilter("ALL");
     setGenreFilter("");
     setMaxRuntimeFilter(null);
@@ -903,6 +961,55 @@ export default function LibraryPage() {
             ))}
           </div>
 
+          {/* 1-Click "Streamable Tonight on My Apps" Toggle */}
+          <div className="inline-flex items-center overflow-hidden rounded-lg border border-emerald-400/35 bg-[#080b12]">
+            <button
+              type="button"
+              aria-pressed={streamableTonightOnly}
+              onClick={() => {
+                if (selectedStreamingServices.length === 0) {
+                  setActivateStreamableAfterSave(true);
+                  setSubsModalOpen(true);
+                } else {
+                  setStreamableTonightOnly((v) => !v);
+                }
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold transition ${
+                streamableTonightOnly
+                  ? "bg-gradient-to-r from-emerald-300 to-teal-400 text-slate-950"
+                  : "bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20"
+              }`}
+            >
+              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+              <span>
+                {loadingAvail && streamableTonightOnly
+                  ? "Checking Apps…"
+                  : "Streamable Tonight"}
+              </span>
+              {selectedStreamingServices.length > 0 && (
+                <span
+                  className={`rounded-full px-1 text-[10px] font-extrabold ${
+                    streamableTonightOnly
+                      ? "bg-slate-950/20 text-slate-950"
+                      : "bg-emerald-400/20 text-emerald-100"
+                  }`}
+                >
+                  {selectedStreamingServices.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActivateStreamableAfterSave(false);
+                setSubsModalOpen(true);
+              }}
+              className="border-l border-emerald-400/25 px-2 py-1.5 text-[10px] font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+            >
+              My Apps
+            </button>
+          </div>
+
           {/* Favorites Toggle */}
           <button
             type="button"
@@ -1055,6 +1162,7 @@ export default function LibraryPage() {
               viewMode="grid"
               collections={collections}
               busy={busyTitleId === entry.titleId}
+              watchBadges={availabilityByTitle[entry.titleId]}
               onUpdateEntry={handleUpdateEntry}
               onRate={handleRate}
               onDelete={handleDelete}
@@ -1071,6 +1179,7 @@ export default function LibraryPage() {
               viewMode="list"
               collections={collections}
               busy={busyTitleId === entry.titleId}
+              watchBadges={availabilityByTitle[entry.titleId]}
               onUpdateEntry={handleUpdateEntry}
               onRate={handleRate}
               onDelete={handleDelete}
@@ -1085,6 +1194,23 @@ export default function LibraryPage() {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onImported={loadAll}
+      />
+
+      {/* My Subscriptions Picker Modal */}
+      <MySubscriptionsModal
+        open={subsModalOpen}
+        onClose={() => {
+          setSubsModalOpen(false);
+          setActivateStreamableAfterSave(false);
+        }}
+        onSaved={(services) => {
+          if (services.length === 0) {
+            setStreamableTonightOnly(false);
+          } else if (activateStreamableAfterSave) {
+            setStreamableTonightOnly(true);
+          }
+          setActivateStreamableAfterSave(false);
+        }}
       />
 
       {/* Floating Toast Notification */}

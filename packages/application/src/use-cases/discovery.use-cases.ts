@@ -90,7 +90,12 @@ export class DiscoveryEnrichmentUseCase {
           continue;
         }
         try {
-          const fresh = await provider.getOffersForTitle({ imdbId, tmdbId, countryCode });
+          const fresh = await provider.getOffersForTitle({
+            imdbId,
+            tmdbId,
+            titleType: title.type,
+            countryCode,
+          });
           if (fresh.length > 0) {
             await this.discoveryRepo.upsertAvailabilityOffers(title.id, fresh);
             sources.add(provider.providerId);

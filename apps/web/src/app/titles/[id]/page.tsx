@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
+import { MySubscriptionsModal } from "@/components/streaming/my-subscriptions-modal";
 import {
   TitleReviewsDiscussion,
   type PlatformAggregateDto,
@@ -118,7 +119,8 @@ function personInitials(name: string): string {
 export default function TitleDetailPage() {
   const params = useParams<{ id: string }>();
   const titleId = params.id;
-  const { account, country } = useAuth();
+  const { account, country, selectedStreamingServices } = useAuth();
+  const [subsModalOpen, setSubsModalOpen] = useState(false);
 
   const [detail, setDetail] = useState<TitleDetailDto | null>(null);
   const [availability, setAvailability] = useState<AvailabilityResponseDto | null>(null);
@@ -828,86 +830,152 @@ export default function TitleDetailPage() {
           aria-labelledby="where-to-watch-heading"
           className="rounded-3xl border border-white/[0.09] bg-[#0d1018] p-6"
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 id="where-to-watch-heading" className="text-lg font-bold text-white">
                 Where to Watch ({country})
               </h2>
               {availability?.lastCheckedAt && (
                 <p className="text-[11px] text-slate-400">
-                  Checked {formatShortDate(availability.lastCheckedAt)}
+                  Live JustWatch / TMDB data · Checked {formatShortDate(availability.lastCheckedAt)}
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              disabled={refreshingAvail}
-              onClick={() => void handleRefreshAvailability()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-amber-400/45 hover:text-amber-200 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3 w-3 ${refreshingAvail ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSubsModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-3 py-1.5 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/20"
+              >
+                <Tv className="h-3.5 w-3.5" aria-hidden="true" />
+                My Apps{selectedStreamingServices.length > 0 ? ` (${selectedStreamingServices.length})` : ""}
+              </button>
+              <button
+                type="button"
+                disabled={refreshingAvail}
+                onClick={() => void handleRefreshAvailability()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-amber-400/45 hover:text-amber-200 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${refreshingAvail ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+            </div>
           </div>
 
           {availability && availability.offers.length > 0 ? (
-            <ul className="mt-4 space-y-2.5">
-              {availability.offers.map((offer) => (
-                <li
-                  key={offer.id}
-                  className={`flex items-center justify-between gap-3 rounded-2xl border p-3.5 transition ${
-                    offer.matchesUserSubscription
-                      ? "border-emerald-400/45 bg-emerald-500/[0.08]"
-                      : "border-white/[0.08] bg-[#131826]"
-                  }`}
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-white">{offer.service.name}</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          offer.offerType === "SUBSCRIPTION"
-                            ? "bg-teal-400/15 text-teal-200"
-                            : "bg-white/[0.08] text-slate-300"
-                        }`}
-                      >
-                        {offer.offerType}
-                      </span>
-                      {offer.matchesUserSubscription && (
-                        <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                          Your Subscription
-                        </span>
-                      )}
+            (() => {
+              const selectedSet = new Set(selectedStreamingServices.map((s) => s.toLowerCase()));
+              const enriched = availability.offers.map((o) => ({
+                ...o,
+                isMyApp:
+                  (o.offerType === "SUBSCRIPTION" || o.offerType === "FREE") &&
+                  (o.matchesUserSubscription ||
+                    selectedSet.has(o.service.providerKey.toLowerCase()) ||
+                    selectedSet.has(o.service.name.toLowerCase())),
+              }));
+              const streamOffers = enriched
+                .filter((o) => o.offerType === "SUBSCRIPTION" || o.offerType === "FREE")
+                .sort((a, b) => (a.isMyApp === b.isMyApp ? 0 : a.isMyApp ? -1 : 1));
+              const rentOffers = enriched.filter((o) => o.offerType === "RENT");
+              const buyOffers = enriched.filter((o) => o.offerType === "BUY");
+
+              const groups = [
+                { id: "stream", label: "Stream (Included / Free)", items: streamOffers },
+                { id: "rent", label: "Rent", items: rentOffers },
+                { id: "buy", label: "Buy", items: buyOffers },
+              ].filter((g) => g.items.length > 0);
+
+              return (
+                <div className="mt-4 space-y-4">
+                  {groups.map((group) => (
+                    <div key={group.id}>
+                      <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        {group.label}
+                      </p>
+                      <ul className="space-y-2">
+                        {group.items.map((offer) => (
+                          <li
+                            key={offer.id}
+                            className={`flex items-center justify-between gap-3 rounded-2xl border p-3 transition ${
+                              offer.isMyApp
+                                ? "border-emerald-400/50 bg-emerald-500/[0.1]"
+                                : "border-white/[0.08] bg-[#131826]"
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              {offer.service.logoUrl ? (
+                                <img
+                                  src={offer.service.logoUrl}
+                                  alt={offer.service.name}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="h-9 w-9 shrink-0 rounded-xl border border-white/10 object-cover"
+                                />
+                              ) : (
+                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] text-xs font-bold text-slate-300">
+                                  {offer.service.name.slice(0, 2).toUpperCase()}
+                                </span>
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-sm font-bold text-white">
+                                    {offer.service.name}
+                                  </span>
+                                  {offer.isMyApp && (
+                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
+                                      <Check className="h-2.5 w-2.5" />
+                                      Your App
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                  {offer.quality ?? "HD"}
+                                  {offer.priceMinor !== null
+                                    ? ` · ${formatMinorCurrency(offer.priceMinor, offer.currencyCode)}`
+                                    : offer.offerType === "SUBSCRIPTION"
+                                      ? " · Subscription"
+                                      : offer.offerType === "FREE"
+                                        ? " · Free to Stream"
+                                        : ` · ${offer.offerType}`}
+                                </p>
+                              </div>
+                            </div>
+                            <a
+                              href={offer.deepLinkUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                                offer.isMyApp
+                                  ? "bg-emerald-400 text-slate-950 hover:bg-emerald-300"
+                                  : "border border-white/15 bg-white/[0.05] text-slate-100 hover:border-amber-400/60 hover:bg-amber-400/15 hover:text-amber-200"
+                              }`}
+                            >
+                              Watch
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                    <p className="mt-1 text-xs text-slate-400">
-                      {offer.quality ?? "Standard"}
-                      {offer.priceMinor !== null
-                        ? ` • ${formatMinorCurrency(offer.priceMinor, offer.currencyCode)}`
-                        : " • Included"}
-                    </p>
-                  </div>
-                  <a
-                    href={offer.deepLinkUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-amber-400/60 hover:bg-amber-400/15 hover:text-amber-200"
-                  >
-                    Watch legally
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  </a>
-                </li>
-              ))}
-            </ul>
+                  ))}
+                </div>
+              );
+            })()
           ) : (
             <div className="mt-4 rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-center">
               <p className="text-sm text-slate-300">
                 No licensed streaming offers currently listed for <strong>{country}</strong>.
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                Switch region in the top bar (e.g. US, GB, DE) or click Refresh to query Watchmode.
+                Switch region in the top bar (e.g. US, GB, DE) or click Refresh to query TMDB Watch Providers.
               </p>
             </div>
           )}
+
+          <MySubscriptionsModal
+            open={subsModalOpen}
+            onClose={() => setSubsModalOpen(false)}
+          />
         </section>
 
         {/* Official Trailers */}

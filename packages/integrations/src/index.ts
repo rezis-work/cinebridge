@@ -1,5 +1,6 @@
 export * from "./resilience.js";
 export * from "./tmdb.provider.js";
+export * from "./tmdb-availability.provider.js";
 export * from "./tvmaze.provider.js";
 export * from "./youtube.provider.js";
 export * from "./watchmode.provider.js";

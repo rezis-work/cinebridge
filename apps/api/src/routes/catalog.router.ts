@@ -103,6 +103,183 @@ export function createCatalogRouter(deps: CatalogRouterDeps): Router {
     limit: z.coerce.number().int().min(1).max(30).default(12),
   });
 
+  const BatchAvailabilitySchema = z.object({
+    titleIds: z.array(z.string().uuid()).min(1).max(48),
+    country: z.string().trim().length(2).default("US"),
+    services: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    enrichMissing: z.boolean().default(true),
+  });
+
+  const StreamableCatalogQuerySchema = z.object({
+    country: z.string().trim().length(2).default("US"),
+    services: z.string().trim().max(400).optional(),
+    type: z.enum(["MOVIE", "SERIES"]).optional(),
+    genres: z.string().trim().max(200).optional(),
+    q: z.string().trim().max(100).optional(),
+    page: z.coerce.number().int().min(1).max(50).default(1),
+    limit: z.coerce.number().int().min(1).max(48).default(24),
+  });
+
+  // In-memory 30m negative cache for titles with 0 TMDB offers in a region + country warmer guard
+  const emptyAvailCache = new Map<string, number>();
+  const countryWarmedAt = new Map<string, number>();
+
+  async function enrichTitleAvailabilityBatch(
+    titleIds: string[],
+    countryCode: string,
+    maxCount = 12,
+  ): Promise<void> {
+    const now = Date.now();
+    const toFetch = titleIds
+      .filter((tid) => {
+        const key = `${countryCode}:${tid}`;
+        const exp = emptyAvailCache.get(key);
+        return !exp || now > exp;
+      })
+      .slice(0, maxCount);
+
+    if (toFetch.length === 0) return;
+
+    const concurrency = 6;
+    for (let i = 0; i < toFetch.length; i += concurrency) {
+      const slice = toFetch.slice(i, i + concurrency);
+      await Promise.all(
+        slice.map(async (tid) => {
+          try {
+            const res = await deps.discoveryEnrichmentUseCase.getAvailabilityForTitle({
+              titleId: tid,
+              countryCode,
+              refresh: false,
+              viewer: null,
+            });
+            if (res.offers.length === 0) {
+              emptyAvailCache.set(`${countryCode}:${tid}`, Date.now() + 30 * 60_000);
+            }
+          } catch {
+            // Non-blocking enrichment failure
+          }
+        }),
+      );
+    }
+  }
+
+  function groupOffersByTitle(
+    offers: Array<{
+      titleId: string;
+      offerType: string;
+      deepLinkUrl: string;
+      service: { providerKey: string; name: string; logoUrl: string | null };
+    }>,
+    selectedSet: ReadonlySet<string>,
+  ) {
+    const byTitle: Record<
+      string,
+      {
+        stream: Array<{
+          serviceKey: string;
+          serviceName: string;
+          logoUrl: string | null;
+          deepLinkUrl: string;
+          offerType: string;
+          matchesUserSubscription: boolean;
+        }>;
+        rent: Array<{
+          serviceKey: string;
+          serviceName: string;
+          logoUrl: string | null;
+          deepLinkUrl: string;
+        }>;
+        buy: Array<{
+          serviceKey: string;
+          serviceName: string;
+          logoUrl: string | null;
+          deepLinkUrl: string;
+        }>;
+        streamableOnMyApps: boolean;
+        matchingServices: string[];
+      }
+    > = {};
+
+    const seenPerTitle = new Map<string, Set<string>>();
+
+    for (const o of offers) {
+      let bucket = byTitle[o.titleId];
+      if (!bucket) {
+        bucket = {
+          stream: [],
+          rent: [],
+          buy: [],
+          streamableOnMyApps: false,
+          matchingServices: [],
+        };
+        byTitle[o.titleId] = bucket;
+      }
+
+      let seen = seenPerTitle.get(o.titleId);
+      if (!seen) {
+        seen = new Set();
+        seenPerTitle.set(o.titleId, seen);
+      }
+
+      const keyNorm = o.service.providerKey.toLowerCase();
+      const nameNorm = o.service.name.toLowerCase();
+      const matchesSub = selectedSet.has(keyNorm) || selectedSet.has(nameNorm);
+
+      if (o.offerType === "SUBSCRIPTION" || o.offerType === "FREE") {
+        const dedupeKey = `stream:${keyNorm}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        bucket.stream.push({
+          serviceKey: keyNorm,
+          serviceName: o.service.name,
+          logoUrl: o.service.logoUrl,
+          deepLinkUrl: o.deepLinkUrl,
+          offerType: o.offerType,
+          matchesUserSubscription: matchesSub,
+        });
+        if (matchesSub) {
+          bucket.streamableOnMyApps = true;
+          if (!bucket.matchingServices.includes(o.service.name)) {
+            bucket.matchingServices.push(o.service.name);
+          }
+        }
+      } else if (o.offerType === "RENT") {
+        const dedupeKey = `rent:${keyNorm}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        bucket.rent.push({
+          serviceKey: keyNorm,
+          serviceName: o.service.name,
+          logoUrl: o.service.logoUrl,
+          deepLinkUrl: o.deepLinkUrl,
+        });
+      } else if (o.offerType === "BUY") {
+        const dedupeKey = `buy:${keyNorm}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        bucket.buy.push({
+          serviceKey: keyNorm,
+          serviceName: o.service.name,
+          logoUrl: o.service.logoUrl,
+          deepLinkUrl: o.deepLinkUrl,
+        });
+      }
+    }
+
+    // Sort matching subscriptions first in each title's stream list
+    for (const bucket of Object.values(byTitle)) {
+      bucket.stream.sort((a, b) =>
+        a.matchesUserSubscription === b.matchesUserSubscription
+          ? 0
+          : a.matchesUserSubscription
+            ? -1
+            : 1,
+      );
+    }
+
+    return byTitle;
+  }
+
   router.get("/v1/catalog/news", async (req, res, next) => {
     try {
       const query = NewsQuerySchema.parse(req.query);
@@ -359,6 +536,252 @@ export function createCatalogRouter(deps: CatalogRouterDeps): Router {
           fetchedAt: p.fetchedAt.toISOString(),
         })),
         relatedTitles: detail.relatedTitles.map(mapSummaryDto),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post(
+    "/v1/catalog/availability/batch",
+    deps.optionalAuth,
+    async (req, res, next) => {
+      try {
+        const body = BatchAvailabilitySchema.parse(req.body ?? {});
+        const countryCode = body.country.toUpperCase();
+        if (!deps.prisma) {
+          res.status(200).json({ countryCode, byTitleId: {} });
+          return;
+        }
+
+        const uniqueIds = [...new Set(body.titleIds)];
+
+        // Determine user's selected streaming services
+        let selectedServices = (body.services ?? []).map((s) => s.toLowerCase());
+        if (selectedServices.length === 0 && req.principal) {
+          const pref = await deps.prisma.preference.findUnique({
+            where: { userId: req.principal.userId },
+            select: { selectedStreamingServices: true },
+          });
+          selectedServices = (pref?.selectedStreamingServices ?? []).map((s) => s.toLowerCase());
+        }
+        const selectedSet = new Set(selectedServices);
+
+        let rows = await deps.prisma.availabilityOffer.findMany({
+          where: {
+            titleId: { in: uniqueIds },
+            countryCode,
+            isAvailable: true,
+          },
+          select: {
+            titleId: true,
+            offerType: true,
+            deepLinkUrl: true,
+            service: {
+              select: { providerKey: true, name: true, logoUrl: true },
+            },
+          },
+        });
+
+        if (body.enrichMissing) {
+          const cachedTitleIds = new Set(rows.map((r) => r.titleId));
+          const missingIds = uniqueIds.filter((id) => !cachedTitleIds.has(id));
+          if (missingIds.length > 0) {
+            await enrichTitleAvailabilityBatch(missingIds, countryCode, 12);
+            rows = await deps.prisma.availabilityOffer.findMany({
+              where: {
+                titleId: { in: uniqueIds },
+                countryCode,
+                isAvailable: true,
+              },
+              select: {
+                titleId: true,
+                offerType: true,
+                deepLinkUrl: true,
+                service: {
+                  select: { providerKey: true, name: true, logoUrl: true },
+                },
+              },
+            });
+          }
+        }
+
+        const byTitleId = groupOffersByTitle(rows, selectedSet);
+        res.status(200).json({
+          countryCode,
+          userSelectedServices: [...selectedSet],
+          byTitleId,
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.get("/v1/catalog/streamable", deps.optionalAuth, async (req, res, next) => {
+    try {
+      const query = StreamableCatalogQuerySchema.parse(req.query);
+      const countryCode = query.country.toUpperCase();
+      if (!deps.prisma) {
+        res.status(200).json({
+          items: [],
+          totalCount: 0,
+          page: query.page,
+          pageSize: query.limit,
+          totalPages: 1,
+          hasPrevPage: false,
+          hasNextPage: false,
+          availabilityByTitleId: {},
+        });
+        return;
+      }
+
+      let serviceKeys = (query.services ?? "")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+
+      if (serviceKeys.length === 0 && req.principal) {
+        const pref = await deps.prisma.preference.findUnique({
+          where: { userId: req.principal.userId },
+          select: { selectedStreamingServices: true },
+        });
+        serviceKeys = (pref?.selectedStreamingServices ?? []).map((s) => s.toLowerCase());
+      }
+
+      if (serviceKeys.length === 0) {
+        res.status(200).json({
+          items: [],
+          totalCount: 0,
+          page: query.page,
+          pageSize: query.limit,
+          totalPages: 1,
+          hasPrevPage: false,
+          hasNextPage: false,
+          availabilityByTitleId: {},
+        });
+        return;
+      }
+
+      const selectedSet = new Set(serviceKeys);
+      const genreSlugs = (query.genres ?? "")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+
+      const baseWhere = {
+        isTombstoned: false,
+        ...(query.type ? { type: query.type } : {}),
+        ...(query.q
+          ? { canonicalTitle: { contains: query.q, mode: "insensitive" as const } }
+          : {}),
+        ...(genreSlugs.length > 0
+          ? { genres: { some: { genre: { slug: { in: genreSlugs } } } } }
+          : {}),
+        availabilityOffers: {
+          some: {
+            countryCode,
+            isAvailable: true,
+            offerType: { in: ["SUBSCRIPTION" as const, "FREE" as const] },
+            service: { providerKey: { in: serviceKeys } },
+          },
+        },
+      };
+
+      // Smart cold-start warmer: if this region has < 8 cached streamable titles yet, warm top popular catalog titles once
+      let totalCount = await deps.prisma.title.count({ where: baseWhere });
+      const lastWarm = countryWarmedAt.get(countryCode) ?? 0;
+      if (totalCount < 8 && Date.now() - lastWarm > 15 * 60_000) {
+        countryWarmedAt.set(countryCode, Date.now());
+        const popularToWarm = await deps.prisma.title.findMany({
+          where: {
+            isTombstoned: false,
+            ...(query.type ? { type: query.type } : {}),
+            availabilityOffers: { none: { countryCode } },
+          },
+          select: { id: true },
+          orderBy: { popularityScore: "desc" },
+          take: 18,
+        });
+        if (popularToWarm.length > 0) {
+          await enrichTitleAvailabilityBatch(
+            popularToWarm.map((t) => t.id),
+            countryCode,
+            18,
+          );
+          totalCount = await deps.prisma.title.count({ where: baseWhere });
+        }
+      }
+
+      const skip = (query.page - 1) * query.limit;
+      const titles = await deps.prisma.title.findMany({
+        where: baseWhere,
+        include: {
+          genres: { include: { genre: true } },
+          mediaAssets: { where: { kind: { in: ["POSTER", "BACKDROP"] } } },
+          availabilityOffers: {
+            where: { countryCode, isAvailable: true },
+            include: { service: true },
+          },
+        },
+        orderBy: { popularityScore: "desc" },
+        skip,
+        take: query.limit,
+      });
+
+      const allOfferRows = titles.flatMap((t) =>
+        t.availabilityOffers.map((o) => ({
+          titleId: t.id,
+          offerType: o.offerType,
+          deepLinkUrl: o.deepLinkUrl,
+          service: {
+            providerKey: o.service.providerKey,
+            name: o.service.name,
+            logoUrl: o.service.logoUrl,
+          },
+        })),
+      );
+
+      const availabilityByTitleId = groupOffersByTitle(allOfferRows, selectedSet);
+      const totalPages = Math.max(1, Math.ceil(totalCount / query.limit));
+
+      res.status(200).json({
+        items: titles.map((t) => ({
+          id: t.id,
+          type: t.type,
+          canonicalTitle: t.canonicalTitle,
+          originalTitle: t.originalTitle,
+          slug: t.slug,
+          overview: t.overview,
+          releaseYear: t.releaseYear,
+          releaseDate: toIsoDate(t.releaseDate),
+          runtimeMinutes: t.runtimeMinutes,
+          status: t.status,
+          originalLanguage: t.originalLanguage,
+          originCountries: t.originCountries,
+          popularityScore: t.popularityScore,
+          seriesStatus: t.seriesStatus,
+          networkName: t.networkName,
+          genres: t.genres.map((g) => ({
+            id: g.genre.id,
+            slug: g.genre.slug,
+            name: g.genre.name,
+          })),
+          posterUrl: t.mediaAssets.find((a) => a.kind === "POSTER")?.sourceUrl ?? null,
+          backdropUrl: t.mediaAssets.find((a) => a.kind === "BACKDROP")?.sourceUrl ?? null,
+          attributions: ["Streaming availability data provided by JustWatch via TMDB."],
+        })),
+        totalCount,
+        page: query.page,
+        pageSize: query.limit,
+        totalPages,
+        hasPrevPage: query.page > 1,
+        hasNextPage: query.page < totalPages,
+        nextCursor: null,
+        sources: ["tmdb_watch_providers", "local_availability_cache"],
+        attributions: ["Streaming availability data provided by JustWatch via TMDB."],
+        degradedSources: [],
+        availabilityByTitleId,
       });
     } catch (err) {
       next(err);

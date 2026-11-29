@@ -103,6 +103,7 @@ import {
   SignatureMalwareScanner,
   StripePaymentProvider,
   TmdbMovieMetadataProvider,
+  TmdbWatchProvidersAvailabilityProvider,
   TvMazeProvider,
   UpstashVectorStoreProvider,
   WatchmodeAvailabilityProvider,
@@ -417,6 +418,11 @@ export function createApiContainer(
   }
 
   const availabilityProviders = overrides.availabilityProviders ?? [
+    new TmdbWatchProvidersAvailabilityProvider({
+      apiKey: env.TMDB_API_KEY,
+      baseUrl: env.TMDB_API_BASE_URL,
+      commercialAllowed: true,
+    }),
     new WatchmodeAvailabilityProvider({
       apiKey: env.WATCHMODE_API_KEY,
       baseUrl: env.WATCHMODE_API_BASE_URL,

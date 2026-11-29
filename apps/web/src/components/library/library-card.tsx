@@ -15,7 +15,9 @@ import {
   Tv,
   X,
 } from "lucide-react";
+import { WatchProviderBadges } from "@/components/streaming/watch-badges";
 import { formatShortDate, optimizePosterUrl } from "@/lib/api-client";
+import type { TitleWatchBadgesDto } from "@/lib/streaming-services";
 import {
   formatDuration,
   getEntryRuntime,
@@ -32,6 +34,7 @@ interface LibraryCardProps {
   viewMode: "grid" | "list";
   collections: CollectionSummaryDto[];
   busy: boolean;
+  watchBadges?: TitleWatchBadgesDto | null;
   onUpdateEntry: (
     entry: WatchEntryDto,
     patch: {
@@ -51,6 +54,7 @@ export function LibraryCard({
   viewMode,
   collections,
   busy,
+  watchBadges,
   onUpdateEntry,
   onRate,
   onDelete,
@@ -302,6 +306,11 @@ export function LibraryCard({
                     </span>
                   )}
                 </div>
+                {watchBadges && (watchBadges.stream.length > 0 || watchBadges.rent.length > 0 || watchBadges.buy.length > 0) && (
+                  <div className="mt-2">
+                    <WatchProviderBadges badges={watchBadges} maxStream={4} />
+                  </div>
+                )}
               </div>
 
               {/* Right-side compact controls */}
@@ -433,7 +442,13 @@ export function LibraryCard({
               </div>
             )}
 
-            {entry.notes && openPanel !== "note" && (
+            {watchBadges && (watchBadges.stream.length > 0 || watchBadges.rent.length > 0 || watchBadges.buy.length > 0) && (
+          <div className="mt-2">
+            <WatchProviderBadges badges={watchBadges} compact maxStream={2} />
+          </div>
+        )}
+
+        {entry.notes && openPanel !== "note" && (
               <p className="mt-2 line-clamp-2 text-xs italic text-slate-400">
                 &ldquo;{entry.notes}&rdquo;
               </p>
@@ -554,6 +569,12 @@ export function LibraryCard({
             </>
           )}
         </div>
+
+        {watchBadges && (watchBadges.stream.length > 0 || watchBadges.rent.length > 0 || watchBadges.buy.length > 0) && (
+          <div className="mt-2">
+            <WatchProviderBadges badges={watchBadges} compact maxStream={2} />
+          </div>
+        )}
 
         {entry.notes && openPanel !== "note" && (
           <p className="mt-1.5 line-clamp-2 text-[11px] italic text-slate-400">

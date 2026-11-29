@@ -21,6 +21,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  Play,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -38,6 +39,7 @@ import {
   EditorialTitleRow,
   PosterTitleCard,
 } from "@/components/discover/title-cards";
+import { MySubscriptionsModal } from "@/components/streaming/my-subscriptions-modal";
 import { AttributionBar, DegradedBanner } from "@/components/ui";
 import { apiRequest } from "@/lib/api-client";
 import {
@@ -46,6 +48,10 @@ import {
   isAbortError,
   useDebouncedSearchQuery,
 } from "@/lib/search-utils";
+import {
+  fetchBatchAvailability,
+  type TitleWatchBadgesDto,
+} from "@/lib/streaming-services";
 import { t } from "@/lib/i18n";
 import type {
   CatalogFacetsDto,
@@ -155,7 +161,7 @@ const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffec
 function DiscoverPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { account, locale } = useAuth();
+  const { account, locale, country, selectedStreamingServices } = useAuth();
 
   // Initialize filter state from URL query params
   const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
@@ -192,6 +198,9 @@ function DiscoverPageContent() {
     searchParams.get("view") === "list" ? "list" : "grid",
   );
   const [includeExternal, setIncludeExternal] = useState(false);
+  const [streamableTonightOnly, setStreamableTonightOnly] = useState(false);
+  const [subsModalOpen, setSubsModalOpen] = useState(false);
+  const [activateStreamableAfterSave, setActivateStreamableAfterSave] = useState(false);
 
   // UI toggles
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
@@ -199,6 +208,9 @@ function DiscoverPageContent() {
 
   // Data state
   const [results, setResults] = useState<CatalogSearchResultDto | null>(null);
+  const [availabilityByTitle, setAvailabilityByTitle] = useState<
+    Record<string, TitleWatchBadgesDto>
+  >({});
   const [facets, setFacets] = useState<CatalogFacetsDto | null>(null);
   const [spotlightTitles, setSpotlightTitles] = useState<TitleSummaryDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -370,9 +382,25 @@ function DiscoverPageContent() {
     router,
   ]);
 
+  const selectedServicesKey = useMemo(
+    () => selectedStreamingServices.join(","),
+    [selectedStreamingServices],
+  );
+
   // Build stable API path from debounced text/numeric inputs + instant discrete filters
   const catalogRequestPath = useMemo(() => {
     const params = new URLSearchParams();
+    if (streamableTonightOnly && selectedServicesKey) {
+      params.set("country", country && country.length === 2 ? country : "US");
+      params.set("services", selectedServicesKey);
+      if (debouncedQuery) params.set("q", debouncedQuery);
+      if (typeFilter) params.set("type", typeFilter);
+      if (selectedGenres.length > 0) params.set("genres", selectedGenres.join(","));
+      params.set("page", String(page));
+      params.set("limit", String(pageSize));
+      return `/v1/catalog/streamable?${params.toString()}`;
+    }
+
     if (debouncedQuery) params.set("q", debouncedQuery);
     if (typeFilter) params.set("type", typeFilter);
     if (selectedGenres.length > 0) params.set("genres", selectedGenres.join(","));
@@ -390,6 +418,9 @@ function DiscoverPageContent() {
     }
     return `/v1/catalog/titles?${params.toString()}`;
   }, [
+    streamableTonightOnly,
+    selectedServicesKey,
+    country,
     debouncedQuery,
     typeFilter,
     selectedGenres,
@@ -407,9 +438,15 @@ function DiscoverPageContent() {
 
   // Fetch paginated catalog with 60s client cache + real AbortController cancellation
   useEffect(() => {
-    const cached = getCachedSearch<CatalogSearchResultDto>(catalogRequestPath);
+    type CatalogWithAvail = CatalogSearchResultDto & {
+      availabilityByTitleId?: Record<string, TitleWatchBadgesDto>;
+    };
+    const cached = getCachedSearch<CatalogWithAvail>(catalogRequestPath);
     if (cached) {
       setResults(cached);
+      if (cached.availabilityByTitleId) {
+        setAvailabilityByTitle((prev) => ({ ...prev, ...cached.availabilityByTitleId }));
+      }
       setError(null);
       setLoading(false);
       return;
@@ -419,10 +456,13 @@ function DiscoverPageContent() {
     setLoading(true);
     setError(null);
 
-    void cachedSearchRequest<CatalogSearchResultDto>(catalogRequestPath, controller.signal)
+    void cachedSearchRequest<CatalogWithAvail>(catalogRequestPath, controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) {
           setResults(data);
+          if (data.availabilityByTitleId) {
+            setAvailabilityByTitle((prev) => ({ ...prev, ...data.availabilityByTitleId }));
+          }
         }
       })
       .catch((err) => {
@@ -439,6 +479,36 @@ function DiscoverPageContent() {
       controller.abort();
     };
   }, [catalogRequestPath]);
+
+  // Batch-load live Where-to-Watch streaming badges for the current page's cards
+  const visibleTitleIdsKey = useMemo(
+    () => (results?.items ?? []).map((t) => t.id).join(","),
+    [results?.items],
+  );
+
+  useEffect(() => {
+    if (!visibleTitleIdsKey) return;
+    const ids = visibleTitleIdsKey.split(",").filter(Boolean);
+    const controller = new AbortController();
+
+    void fetchBatchAvailability({
+      titleIds: ids,
+      country,
+      services: selectedStreamingServices,
+      enrichMissing: true,
+      signal: controller.signal,
+    })
+      .then((byTitle) => {
+        if (!controller.signal.aborted) {
+          setAvailabilityByTitle((prev) => ({ ...prev, ...byTitle }));
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      controller.abort();
+    };
+  }, [visibleTitleIdsKey, country, selectedStreamingServices]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -502,6 +572,7 @@ function DiscoverPageContent() {
     setStatusFilter("");
     setSortBy("popularity");
     setIncludeExternal(false);
+    setStreamableTonightOnly(false);
     setPage(1);
   }, [flushSearchQuery]);
 
@@ -539,8 +610,20 @@ function DiscoverPageContent() {
     if (languageFilter) count += 1;
     if (statusFilter) count += 1;
     if (sortBy !== "popularity") count += 1;
+    if (streamableTonightOnly) count += 1;
     return count;
-  }, [typeFilter, selectedGenres, yearFrom, yearTo, runtimeMin, runtimeMax, languageFilter, statusFilter, sortBy]);
+  }, [
+    typeFilter,
+    selectedGenres,
+    yearFrom,
+    yearTo,
+    runtimeMin,
+    runtimeMax,
+    languageFilter,
+    statusFilter,
+    sortBy,
+    streamableTonightOnly,
+  ]);
 
   const hasAnySearchOrFilter = Boolean(debouncedQuery) || activeFilterCount > 0;
   const showSpotlight = !hasAnySearchOrFilter && page === 1;
@@ -915,9 +998,56 @@ function DiscoverPageContent() {
           </div>
         )}
 
-        {/* Toolbar: Advanced Filters Toggle, Sort, View Mode, Clear */}
+        {/* Toolbar: Streamable Tonight + Advanced Filters Toggle, Sort, View Mode, Clear */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
           <div className="flex flex-wrap items-center gap-2">
+            {/* 1-Click "Streamable Tonight on My Apps" Filter */}
+            <div className="inline-flex items-center overflow-hidden rounded-xl border border-emerald-400/30 bg-[#080b12]">
+              <button
+                type="button"
+                aria-pressed={streamableTonightOnly}
+                onClick={() => {
+                  if (selectedStreamingServices.length === 0) {
+                    setActivateStreamableAfterSave(true);
+                    setSubsModalOpen(true);
+                  } else {
+                    setStreamableTonightOnly((prev) => !prev);
+                    setPage(1);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold transition ${
+                  streamableTonightOnly
+                    ? "bg-gradient-to-r from-emerald-300 to-teal-400 text-slate-950"
+                    : "bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                }`}
+              >
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                <span>Streamable Tonight</span>
+                {selectedStreamingServices.length > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-extrabold ${
+                      streamableTonightOnly
+                        ? "bg-slate-950/20 text-slate-950"
+                        : "bg-emerald-400/20 text-emerald-100"
+                    }`}
+                  >
+                    {selectedStreamingServices.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActivateStreamableAfterSave(false);
+                  setSubsModalOpen(true);
+                }}
+                title="Pick My Subscriptions"
+                className="border-l border-emerald-400/25 px-2.5 py-2 text-[11px] font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+              >
+                My Apps
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setShowAdvancedFilters((prev) => !prev)}
@@ -1364,6 +1494,7 @@ function DiscoverPageContent() {
                 inWatchlist={watchlistIds.has(title.id)}
                 isSaving={savingWatchlistId === title.id}
                 isAuthenticated={Boolean(account)}
+                watchBadges={availabilityByTitle[title.id]}
                 onToggleWatchlist={(id) => void handleToggleWatchlist(id)}
                 onSelectGenre={(slug) => toggleGenre(slug)}
               />
@@ -1380,6 +1511,7 @@ function DiscoverPageContent() {
                 inWatchlist={watchlistIds.has(title.id)}
                 isSaving={savingWatchlistId === title.id}
                 isAuthenticated={Boolean(account)}
+                watchBadges={availabilityByTitle[title.id]}
                 onToggleWatchlist={(id) => void handleToggleWatchlist(id)}
                 onSelectGenre={(slug) => toggleGenre(slug)}
               />
@@ -1405,6 +1537,23 @@ function DiscoverPageContent() {
       </section>
 
       {results && <AttributionBar attributions={results.attributions} />}
+
+      <MySubscriptionsModal
+        open={subsModalOpen}
+        onClose={() => {
+          setSubsModalOpen(false);
+          setActivateStreamableAfterSave(false);
+        }}
+        onSaved={(services) => {
+          if (services.length === 0) {
+            setStreamableTonightOnly(false);
+          } else if (activateStreamableAfterSave) {
+            setStreamableTonightOnly(true);
+            setPage(1);
+          }
+          setActivateStreamableAfterSave(false);
+        }}
+      />
     </div>
   );
 }

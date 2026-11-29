@@ -13,6 +13,8 @@ interface AuthContextValue {
   setCountry: (code: string) => void;
   locale: LocaleCode;
   setLocale: (loc: LocaleCode) => void;
+  selectedStreamingServices: string[];
+  setSelectedStreamingServices: (services: string[]) => Promise<void>;
   refresh: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   signup: (input: {
@@ -32,6 +34,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [country, setCountryState] = useState("GE");
   const [locale, setLocaleState] = useState<LocaleCode>("en");
+  const [selectedStreamingServices, setSelectedStreamingServicesState] = useState<string[]>([]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -43,6 +46,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const savedCountry = cookieCountry || window.localStorage.getItem("cb_country");
       if (savedCountry && /^[A-Z]{2}$/.test(savedCountry.toUpperCase())) {
         setCountryState(savedCountry.toUpperCase());
+      }
+
+      try {
+        const savedSubs = window.localStorage.getItem("cb_my_subscriptions");
+        if (savedSubs) {
+          const parsed = JSON.parse(savedSubs);
+          if (Array.isArray(parsed)) {
+            setSelectedStreamingServicesState(
+              parsed.filter((s): s is string => typeof s === "string" && s.trim().length > 0),
+            );
+          }
+        }
+      } catch {
+        // Ignore malformed localStorage
       }
     }
   }, []);
@@ -61,6 +78,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (me.preference.locale === "ka" || me.preference.locale === "en") {
         setLocaleState(me.preference.locale);
         setPreferenceCookie("cb_locale", me.preference.locale, 365);
+      }
+      if (Array.isArray(me.preference.selectedStreamingServices)) {
+        setSelectedStreamingServicesState(me.preference.selectedStreamingServices);
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(
+              "cb_my_subscriptions",
+              JSON.stringify(me.preference.selectedStreamingServices),
+            );
+          } catch {
+            // Ignore storage failures
+          }
+        }
       }
     } catch {
       setAccount(null);
@@ -126,6 +156,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [account],
   );
 
+  const setSelectedStreamingServices = useCallback(
+    async (services: string[]) => {
+      const normalized = [...new Set(services.map((s) => s.trim().toLowerCase()).filter(Boolean))];
+      setSelectedStreamingServicesState(normalized);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem("cb_my_subscriptions", JSON.stringify(normalized));
+        } catch {
+          // Ignore storage failures
+        }
+      }
+      if (account) {
+        try {
+          const updated = await apiRequest<CurrentAccountDto>("/v1/me/preferences", {
+            method: "PATCH",
+            body: JSON.stringify({ selectedStreamingServices: normalized }),
+          });
+          setAccount(updated);
+        } catch {
+          // Keep optimistic local state
+        }
+      }
+    },
+    [account],
+  );
+
   const login = useCallback(async (email: string, password: string) => {
     const res = await apiRequest<CurrentAccountDto & { session: { accessToken: string } }>(
       "/v1/auth/login",
@@ -184,6 +240,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setCountry,
         locale,
         setLocale,
+        selectedStreamingServices,
+        setSelectedStreamingServices,
         refresh,
         login,
         signup,
