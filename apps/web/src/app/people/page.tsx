@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Clapperboard, Film, Loader2, Search, Sparkles, User, X } from "lucide-react";
+import { Clapperboard, Film, Loader2, Search, Sparkles, User, Users, X } from "lucide-react";
 import { PaginationBar } from "@/components/discover/pagination-bar";
 import { optimizePosterUrl } from "@/lib/api-client";
 import {
@@ -110,6 +110,33 @@ export default function PeopleDirectoryPage() {
 
   return (
     <div className="space-y-6 pb-12">
+      {/* Directory Switcher: CineBridge Members ↔ Actors & Directors */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="People directories"
+          className="inline-flex items-center rounded-2xl border border-white/10 bg-[#0b0f19] p-1"
+        >
+          <Link
+            href="/members"
+            role="tab"
+            aria-selected="false"
+            className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-300 transition hover:text-white"
+          >
+            <Users className="h-3.5 w-3.5" aria-hidden="true" />
+            CineBridge Members
+          </Link>
+          <span
+            role="tab"
+            aria-selected="true"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-300 to-orange-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-sm"
+          >
+            <Clapperboard className="h-3.5 w-3.5" aria-hidden="true" />
+            Actors &amp; Directors
+          </span>
+        </div>
+      </div>
+
       {/* Header & Search */}
       <section className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-[#141929] via-[#0e121c] to-[#080a10] p-6 shadow-xl sm:p-8">
         <div className="flex flex-wrap items-center gap-2">

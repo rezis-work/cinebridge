@@ -53,6 +53,7 @@ import { createAIRouter } from "./routes/ai.router.js";
 import { createBillingPartnersRouter } from "./routes/billing.router.js";
 import { createDeveloperRouter } from "./routes/developer.router.js";
 import { createCommunityRouter } from "./routes/community.router.js";
+import { createSearchRouter } from "./routes/search.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -217,6 +218,19 @@ export function createExpressApp(
       requireAuth,
       optionalAuth,
       communityUseCase: container.get<CommunityExpansionUseCase>(TYPES.CommunityExpansionUseCase),
+    }),
+  );
+
+  app.use(
+    createSearchRouter({
+      optionalAuth,
+      searchCatalogUseCase: container.get<SearchCatalogUseCase>(TYPES.SearchCatalogUseCase),
+      getTrendingTitlesUseCase: container.get<GetTrendingTitlesUseCase>(
+        TYPES.GetTrendingTitlesUseCase,
+      ),
+      prisma: container.isBound(DB_TYPES.PrismaClient)
+        ? container.get<PrismaClient>(DB_TYPES.PrismaClient)
+        : undefined,
     }),
   );
 

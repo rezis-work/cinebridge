@@ -22,6 +22,7 @@ import {
   Newspaper,
   PanelBottom,
   PanelTop,
+  Search,
   Settings,
   Shield,
   Sparkles,
@@ -35,6 +36,7 @@ import { useAuth } from "./auth-provider";
 import { useNavigationPreferences } from "./navigation-provider";
 import { AvatarDisplay } from "./profile/profile-theme";
 import { usePwaInstall } from "./pwa-provider";
+import { UniversalCommandPalette } from "./search/universal-command-palette";
 
 const CORE_NAV = [
   { href: "/", labelKey: "nav.discover", icon: Compass },
@@ -68,6 +70,13 @@ const PERSONAL_EXPLORE = [
 ] as const;
 
 const COMMUNITY_EXPLORE = [
+  {
+    href: "/members",
+    labelKey: "nav.members",
+    description: "Find CineBridge friends, Taste Twins & archetypes",
+    icon: Users,
+    accent: "text-amber-300 bg-amber-400/15",
+  },
   {
     href: "/feed",
     labelKey: "nav.community",
@@ -126,6 +135,7 @@ export function Navbar() {
   const [openMenu, setOpenMenu] = useState<"explore" | "locale" | "account" | null>(null);
   const [mobileTopMenuOpen, setMobileTopMenuOpen] = useState(false);
   const [bottomSheetOpen, setBottomSheetOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
 
   // Close menus/sheets automatically on route change
@@ -133,6 +143,7 @@ export function Navbar() {
     setOpenMenu(null);
     setMobileTopMenuOpen(false);
     setBottomSheetOpen(false);
+    setCommandOpen(false);
   }, [pathname]);
 
   // Close popovers on outside click or Escape
@@ -357,8 +368,29 @@ export function Navbar() {
             </div>
           </nav>
 
-          {/* Right Controls: Locale/Region Pill + User Avatar + Optional Top Mobile Trigger */}
+          {/* Right Controls: Universal ⌘K Search + Locale/Region Pill + User Avatar + Optional Top Mobile Trigger */}
           <div className="flex items-center gap-2">
+            {/* Universal Command Search Trigger (⌘K on Desktop, Search Icon on Mobile) */}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setBottomSheetOpen(false);
+                setCommandOpen(true);
+              }}
+              aria-label="Open universal search (⌘K)"
+              className="group inline-flex h-9 items-center gap-2 rounded-full border border-white/[0.11] bg-white/[0.04] px-2.5 text-xs font-medium text-slate-300 transition hover:border-amber-400/45 hover:bg-white/[0.08] hover:text-white active:scale-95 sm:h-8 sm:px-3"
+            >
+              <Search
+                className="h-3.5 w-3.5 text-amber-300 transition group-hover:scale-105"
+                aria-hidden="true"
+              />
+              <span className="hidden text-slate-300 sm:inline">{t(locale, "nav.search")}</span>
+              <kbd className="hidden rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400 lg:inline-block">
+                ⌘K
+              </kbd>
+            </button>
+
             {/* Locale, Region & Mobile Nav Preference Popover */}
             <div className="relative">
               <button
@@ -885,6 +917,9 @@ export function Navbar() {
           )}
         </>
       )}
+
+      {/* Global Universal Command Search Palette (⌘K / Ctrl+K) */}
+      <UniversalCommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
     </>
   );
 }
