@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowDown,
@@ -103,14 +103,19 @@ export function PublicProfileStudio({
   const [searchResults, setSearchResults] = useState<PinnedMovieItem[]>([]);
   const [searching, setSearching] = useState(false);
 
+  const suggestionsRef = useRef(librarySuggestions);
+  suggestionsRef.current = librarySuggestions;
+  const pinnedKey = initialPinnedIds.slice(0, 4).join(",");
+
   // Hydrate initial pinned movie details from librarySuggestions or catalog API
   useEffect(() => {
     let active = true;
-    const byId = new Map(librarySuggestions.map((m) => [m.id, m]));
+    const ids = pinnedKey ? pinnedKey.split(",").filter(Boolean) : [];
+    const byId = new Map(suggestionsRef.current.map((m) => [m.id, m]));
     const resolved: PinnedMovieItem[] = [];
     const missing: string[] = [];
 
-    for (const id of initialPinnedIds.slice(0, 4)) {
+    for (const id of ids) {
       const hit = byId.get(id);
       if (hit) resolved.push(hit);
       else missing.push(id);
@@ -135,8 +140,7 @@ export function PublicProfileStudio({
       const fetchedMap = new Map(
         fetched.filter(Boolean).map((t) => [t!.id, t!]),
       );
-      const ordered = initialPinnedIds
-        .slice(0, 4)
+      const ordered = ids
         .map((id) => byId.get(id) ?? fetchedMap.get(id))
         .filter((x): x is PinnedMovieItem => Boolean(x));
       setPinnedMovies(ordered);
@@ -145,7 +149,7 @@ export function PublicProfileStudio({
     return () => {
       active = false;
     };
-  }, [initialPinnedIds, librarySuggestions]);
+  }, [pinnedKey]);
 
   useEffect(() => {
     if (debouncedQuery.length < 2) {
@@ -155,7 +159,7 @@ export function PublicProfileStudio({
     const ctrl = new AbortController();
     setSearching(true);
     cachedSearchRequest<CatalogSearchResponse>(
-      `/v1/catalog/search?q=${encodeURIComponent(debouncedQuery)}&limit=6`,
+      `/v1/catalog/titles?q=${encodeURIComponent(debouncedQuery)}&limit=6`,
       ctrl.signal,
     )
       .then((res) => setSearchResults(res.items ?? []))

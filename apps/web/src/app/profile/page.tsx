@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -210,14 +210,24 @@ function ProfilePageContent() {
   const [exportingKind, setExportingKind] = useState<"history" | "diary" | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const settingsPanelRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollToSettings = useCallback(() => {
+    window.setTimeout(() => {
+      settingsPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  }, []);
 
   // Keep tab synced with query param
   useEffect(() => {
     const tParam = searchParams.get("tab") as ProfileTab | null;
     if (tParam && ["overview", "watchlist", "diary", "milestones", "settings"].includes(tParam)) {
       setActiveTab(tParam);
+      if (tParam === "settings") {
+        scrollToSettings();
+      }
     }
-  }, [searchParams]);
+  }, [searchParams, scrollToSettings]);
 
   // Populate edit forms when account loads
   useEffect(() => {
@@ -403,10 +413,31 @@ function ProfilePageContent() {
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
-  const switchTab = (tab: ProfileTab) => {
+  const switchTab = (tab: ProfileTab, scrollIntoSection = false) => {
     setActiveTab(tab);
     router.replace(tab === "overview" ? "/profile" : `/profile?tab=${tab}`, { scroll: false });
+    if (scrollIntoSection && tab === "settings") {
+      scrollToSettings();
+    }
   };
+
+  const librarySuggestions = useMemo(
+    () =>
+      watchItems
+        .filter((w) => w.title)
+        .map((w) => ({
+          id: w.title!.id,
+          canonicalTitle: w.title!.canonicalTitle,
+          releaseYear: w.title!.releaseYear,
+          posterUrl: w.title!.posterUrl,
+        })),
+    [watchItems],
+  );
+
+  const pinnedFavoriteIds = useMemo(
+    () => account?.profile.pinnedFavoriteTitleIds ?? [],
+    [account?.profile.pinnedFavoriteTitleIds],
+  );
 
   const filteredWatchItems = useMemo(() => {
     if (libraryFilter === "WATCH_LATER") {
@@ -578,7 +609,7 @@ function ProfilePageContent() {
               </Link>
               <button
                 type="button"
-                onClick={() => switchTab("settings")}
+                onClick={() => switchTab("settings", true)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-300 to-orange-400 px-4 py-2 text-xs font-bold text-slate-950 shadow-md shadow-amber-500/20 transition hover:brightness-105"
               >
                 <Edit3 className="h-3.5 w-3.5" />
@@ -1218,23 +1249,16 @@ function ProfilePageContent() {
 
       {/* TAB 5: EDIT PROFILE & SETTINGS */}
       {activeTab === "settings" && (
-        <div className="space-y-6">
+        <div ref={settingsPanelRef} id="profile-settings" className="scroll-mt-24 space-y-6">
           <PublicProfileStudio
             username={account.profile.username}
             displayName={account.profile.displayName}
             initialAvatarAssetKey={account.profile.avatarAssetKey}
             initialBannerAssetKey={account.profile.bannerAssetKey ?? null}
             initialAccentTheme={account.profile.accentTheme ?? "amber"}
-            initialPinnedIds={account.profile.pinnedFavoriteTitleIds ?? []}
+            initialPinnedIds={pinnedFavoriteIds}
             initialShowPassportPublicly={account.profile.showPassportPublicly ?? true}
-            librarySuggestions={watchItems
-              .filter((w) => w.title)
-              .map((w) => ({
-                id: w.title!.id,
-                canonicalTitle: w.title!.canonicalTitle,
-                releaseYear: w.title!.releaseYear,
-                posterUrl: w.title!.posterUrl,
-              }))}
+            librarySuggestions={librarySuggestions}
             onSaved={async () => {
               await refresh();
               await loadAllProfileData();

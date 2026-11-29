@@ -405,6 +405,7 @@ export function Navbar() {
                     <Link
                       href="/profile"
                       role="menuitem"
+                      onClick={() => setOpenMenu(null)}
                       className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.06] hover:text-white"
                     >
                       <User className="h-4 w-4 text-amber-300" />
@@ -413,6 +414,7 @@ export function Navbar() {
                     <Link
                       href="/profile?tab=settings"
                       role="menuitem"
+                      onClick={() => setOpenMenu(null)}
                       className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.06] hover:text-white"
                     >
                       <Settings className="h-4 w-4 text-slate-400" />
@@ -421,6 +423,7 @@ export function Navbar() {
                     <Link
                       href="/library"
                       role="menuitem"
+                      onClick={() => setOpenMenu(null)}
                       className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.06] hover:text-white"
                     >
                       <Bookmark className="h-4 w-4 text-slate-400" />
@@ -429,6 +432,7 @@ export function Navbar() {
                     <Link
                       href="/diary"
                       role="menuitem"
+                      onClick={() => setOpenMenu(null)}
                       className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.06] hover:text-white"
                     >
                       <Ticket className="h-4 w-4 text-slate-400" />
