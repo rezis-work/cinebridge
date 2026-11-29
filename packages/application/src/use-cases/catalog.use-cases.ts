@@ -229,6 +229,7 @@ export interface SearchCatalogResult {
 @injectable()
 export class SearchCatalogUseCase {
   private readonly recentExternalQueries = new Map<string, number>();
+  private facetsCache: { data: CatalogFacets; expiresAt: number } | null = null;
 
   constructor(
     @inject(TYPES.CatalogRepository) private readonly catalogRepo: CatalogRepository,
@@ -237,8 +238,15 @@ export class SearchCatalogUseCase {
   ) {}
 
   async getFacets(): Promise<CatalogFacets> {
+    if (this.facetsCache && Date.now() < this.facetsCache.expiresAt) {
+      return this.facetsCache.data;
+    }
     if (this.catalogRepo.getCatalogFacets) {
-      return this.catalogRepo.getCatalogFacets();
+      const data = await this.catalogRepo.getCatalogFacets();
+      if (process.env.NODE_ENV !== "test") {
+        this.facetsCache = { data, expiresAt: Date.now() + 5 * 60_000 };
+      }
+      return data;
     }
     return {
       totalTitles: 0,

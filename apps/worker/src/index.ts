@@ -66,7 +66,6 @@ async function main() {
   // Automated Scheduled Catalog Sync + Credits Backfill + Vector Indexing
   // ========================================================
   let isCatalogSyncing = false;
-  let initialSyncTimer: NodeJS.Timeout | null = null;
   let freshnessSyncTimer: NodeJS.Timeout | null = null;
   let deepSyncTimer: NodeJS.Timeout | null = null;
 
@@ -116,8 +115,8 @@ async function main() {
     const freshnessMs = Math.round(env.CATALOG_FRESHNESS_INTERVAL_HOURS * 3_600_000);
     const deepMs = Math.round(env.CATALOG_DEEP_INTERVAL_DAYS * 86_400_000);
 
-    // Wait 10 minutes after boot before first automatic freshness sync so deploys stay gentle on DB
-    initialSyncTimer = setTimeout(() => void runLockedSync("freshness"), 10 * 60_000);
+    // Run on the normal recurring 12h / 7d intervals (avoid post-boot DB spike on 256MB Postgres VM;
+    // admins can still trigger an immediate sync anytime from /admin).
     freshnessSyncTimer = setInterval(() => void runLockedSync("freshness"), freshnessMs);
     deepSyncTimer = setInterval(() => void runLockedSync("deep"), deepMs);
 
@@ -135,7 +134,6 @@ async function main() {
   const shutdown = async (signal: string) => {
     pino.info({ signal }, "Shutting down CineBridge worker");
     clearInterval(pollTimer);
-    if (initialSyncTimer) clearTimeout(initialSyncTimer);
     if (freshnessSyncTimer) clearInterval(freshnessSyncTimer);
     if (deepSyncTimer) clearInterval(deepSyncTimer);
     await domainWorker.close();
