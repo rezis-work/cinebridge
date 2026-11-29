@@ -1015,6 +1015,19 @@ export class PrismaCatalogRepository implements CatalogRepository {
     return rows.map((row) => mapTitleSummary(row, attrMap.get(row.id) ?? []));
   }
 
+  async getTitleSummariesByIds(titleIds: string[]): Promise<TitleSummary[]> {
+    const unique = [...new Set(titleIds)].filter(Boolean);
+    if (unique.length === 0) return [];
+    const rows = await this.prisma.title.findMany({
+      where: { id: { in: unique }, isTombstoned: false },
+      include: {
+        genres: { include: { genre: true } },
+        mediaAssets: true,
+      },
+    });
+    return rows.map((row) => mapTitleSummary(row, []));
+  }
+
   async getTitleDetailById(titleId: string): Promise<TitleDetail | null> {
     const row = await this.prisma.title.findUnique({
       where: { id: titleId },

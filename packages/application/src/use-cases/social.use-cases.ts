@@ -33,7 +33,7 @@ import {
   type ReportReason,
   type ReportTargetType,
   type Review,
-  type TitleDetail,
+  type TitleSummary,
 } from "@cinebridge/domain";
 import { TYPES } from "../tokens.js";
 import type { VectorStoreProvider } from "../ports/ai.js";
@@ -305,13 +305,7 @@ export class SocialUseCase {
       .map((e) => e.titleId);
 
     const uniqueTitleIds = [...new Set([...pinnedIds, ...rankedCandidateIds, ...recentWatchedIds])].slice(0, 48);
-    const titleDetailEntries = await Promise.all(
-      uniqueTitleIds.map(async (id) => [id, await this.catalogRepo.getTitleDetailById(id)] as const),
-    );
-    const titleMap = new Map<string, TitleDetail>();
-    for (const [id, detail] of titleDetailEntries) {
-      if (detail) titleMap.set(id, detail);
-    }
+    const titleMap = await this.batchLoadTitleSummaries(uniqueTitleIds);
 
     // 1. All-Time 4 Pinned Poster Wall (auto-fills from favorites/5★ if < 4 pinned)
     const allTimeFour: ProfileFavoriteTitle[] = [];
@@ -611,6 +605,24 @@ export class SocialUseCase {
     };
   }
 
+  private async batchLoadTitleSummaries(ids: string[]): Promise<Map<string, TitleSummary>> {
+    const unique = [...new Set(ids)].filter(Boolean);
+    const map = new Map<string, TitleSummary>();
+    if (unique.length === 0) return map;
+    if (this.catalogRepo.getTitleSummariesByIds) {
+      const summaries = await this.catalogRepo.getTitleSummariesByIds(unique);
+      for (const s of summaries) map.set(s.id, s);
+      return map;
+    }
+    const entries = await Promise.all(
+      unique.map(async (id) => [id, await this.catalogRepo.getTitleDetailById(id)] as const),
+    );
+    for (const [id, detail] of entries) {
+      if (detail) map.set(id, detail);
+    }
+    return map;
+  }
+
   private async findSharedClubs(viewerUserId: string, targetUserId: string): Promise<ProfileSharedClub[]> {
     if (!this.communityRepo) return [];
     const clubs = await this.communityRepo.listVisibleClubs(viewerUserId, 40);
@@ -636,7 +648,7 @@ export class SocialUseCase {
     targetWatchEntries: Array<{ titleId: string; isFavorite: boolean }>;
     targetRatingsMap: Map<string, number>;
     targetGenreCounts: Map<string, number>;
-    targetTitleMap: Map<string, TitleDetail>;
+    targetTitleMap: Map<string, TitleSummary>;
   }): Promise<ProfileTasteMatch | null> {
     if (!this.libraryRepo) return null;
     const [viewerWatchEntries, viewerRatingsMap] = await Promise.all([
@@ -717,12 +729,10 @@ export class SocialUseCase {
       ]),
     ].filter((id) => !params.targetTitleMap.has(id));
 
-    const extraDetails = await Promise.all(
-      needDetails.slice(0, 25).map(async (id) => [id, await this.catalogRepo.getTitleDetailById(id)] as const),
-    );
-    const allTitleMap = new Map<string, TitleDetail>(params.targetTitleMap);
-    for (const [id, detail] of extraDetails) {
-      if (detail) allTitleMap.set(id, detail);
+    const extraMap = await this.batchLoadTitleSummaries(needDetails.slice(0, 25));
+    const allTitleMap = new Map<string, TitleSummary>(params.targetTitleMap);
+    for (const [id, detail] of extraMap.entries()) {
+      allTitleMap.set(id, detail);
     }
 
     const viewerGenreCounts = new Map<string, number>();

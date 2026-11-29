@@ -164,6 +164,7 @@ export interface CatalogRepository {
   getPersonDetailById?(personId: string): Promise<PersonDetail | null>;
   updatePersonMetadata?(personId: string, input: UpdatePersonMetadataInput): Promise<void>;
   getTrendingTitles(params: { type?: TitleType; limit: number }): Promise<TitleSummary[]>;
+  getTitleSummariesByIds?(titleIds: string[]): Promise<TitleSummary[]>;
   getTitleDetailById(titleId: string): Promise<TitleDetail | null>;
   getSeriesSeasons(titleId: string): Promise<{ seriesId: string; seasons: Season[] } | null>;
   getUpcomingEpisodes(params: {
