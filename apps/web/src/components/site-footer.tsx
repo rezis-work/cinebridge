@@ -4,14 +4,18 @@ import React from "react";
 import Link from "next/link";
 import { Clapperboard, Cookie, FileText, Shield } from "lucide-react";
 import { useCookieConsent } from "./cookie-provider";
+import { useNavigationPreferences } from "./navigation-provider";
 
 export function SiteFooter() {
   const { openManager } = useCookieConsent();
+  const { mobileNavMode } = useNavigationPreferences();
   const year = new Date().getFullYear();
 
   return (
     <footer
-      className="border-t border-white/[0.08] bg-[#06070b] text-xs text-slate-400"
+      className={`border-t border-white/[0.08] bg-[#06070b] text-xs text-slate-400 ${
+        mobileNavMode === "bottom" ? "pb-20 lg:pb-0" : ""
+      }`}
       style={{ paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))" }}
     >
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">

@@ -44,6 +44,8 @@ body {
     Roboto,
     sans-serif;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
   overflow-x: clip;
 }
 
@@ -124,4 +126,107 @@ textarea:focus-visible {
   left: 1rem;
   top: 1rem;
   border-radius: 0.5rem;
+}
+
+/* Native PWA & Mobile Screen Transition Animations (GPU-composited transform + opacity only) */
+@keyframes cb-slide-from-right {
+  0% {
+    opacity: 0;
+    transform: translate3d(22px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cb-slide-from-left {
+  0% {
+    opacity: 0;
+    transform: translate3d(-22px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cb-push-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(26px, 4px, 0) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cb-pop-back {
+  0% {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0) scale(0.995);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cb-sheet-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cb-progress-run {
+  0% {
+    transform: translateX(-100%);
+  }
+  55% {
+    transform: translateX(-20%);
+  }
+  100% {
+    transform: translateX(-5%);
+  }
+}
+
+.cb-route-slide-left {
+  animation: cb-slide-from-right 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cb-route-slide-right {
+  animation: cb-slide-from-left 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cb-route-push {
+  animation: cb-push-in 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cb-route-pop {
+  animation: cb-pop-back 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cb-sheet-enter {
+  animation: cb-sheet-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cb-route-progress {
+  animation: cb-progress-run 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-route-slide-left,
+  .cb-route-slide-right,
+  .cb-route-push,
+  .cb-route-pop,
+  .cb-sheet-enter,
+  .cb-route-progress {
+    animation: none !important;
+  }
 }

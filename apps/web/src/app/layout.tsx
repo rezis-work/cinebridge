@@ -3,7 +3,9 @@ import React from "react";
 import { AuthProvider } from "@/components/auth-provider";
 import { CookieProvider } from "@/components/cookie-provider";
 import { Navbar } from "@/components/navbar";
+import { NavigationProvider } from "@/components/navigation-provider";
 import { PwaProvider } from "@/components/pwa-provider";
+import { PwaRouteTransition } from "@/components/pwa-route-transition";
 import { SiteFooter } from "@/components/site-footer";
 import "./globals.css";
 
@@ -50,14 +52,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <CookieProvider>
           <PwaProvider>
             <AuthProvider>
-              <Navbar />
-              <main
-                id="main-content"
-                className="mx-auto min-h-[calc(100vh-8rem)] max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
-              >
-                {children}
-              </main>
-              <SiteFooter />
+              <NavigationProvider>
+                <Navbar />
+                <PwaRouteTransition>{children}</PwaRouteTransition>
+                <SiteFooter />
+              </NavigationProvider>
             </AuthProvider>
           </PwaProvider>
         </CookieProvider>
