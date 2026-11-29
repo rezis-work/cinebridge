@@ -115,11 +115,21 @@ export function useDebouncedSearchQuery(
       return;
     }
 
-    // Don't auto-hammer the API on a single character while the user is still typing
+    // Below minLength (e.g., 1 char):
+    // - Typing forward from empty: stay idle so we don't hammer the API on 1 char.
+    // - Backspacing down from an active search: reset debouncedQuery cleanly after delayMs
+    //   so stale results don't stay frozen on screen (while fast edits like "dune" -> "d" -> "dark" cancel the timer).
     if (trimmed.length < minLength) {
       clearTimer();
       setIsPending(false);
-      return;
+      if (debouncedQuery.length === 0) {
+        return;
+      }
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        setDebouncedQuery("");
+      }, delayMs);
+      return clearTimer;
     }
 
     setIsPending(true);

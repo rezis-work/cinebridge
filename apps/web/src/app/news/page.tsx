@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiRequest, optimizePosterUrl } from "@/lib/api-client";
-import { useDebouncedSearchQuery } from "@/lib/search-utils";
+import { isAbortError, useDebouncedSearchQuery } from "@/lib/search-utils";
 
 type NewsCategory =
   | "ALL"
@@ -155,9 +155,14 @@ export default function CinemaNewsHubPage() {
   const [refreshing, setRefreshing] = useState(false);
 
   // Targeted Actor / Movie News Spotlight Search
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchInput, setSearchInput] = useState("");
   const [searchKind, setSearchKind] = useState<"all" | "actor" | "movie">("all");
-  const { debouncedQuery } = useDebouncedSearchQuery(searchInput, { delayMs: 350, minLength: 2 });
+  const {
+    debouncedQuery,
+    isPending: isSearchPending,
+    flushNow: flushNewsSearch,
+  } = useDebouncedSearchQuery(searchInput, { delayMs: 350, minLength: 2 });
   const [spotlightQuery, setSpotlightQuery] = useState<string | null>(null);
   const [spotlightKind, setSpotlightKind] = useState<"all" | "actor" | "movie">("all");
   const [spotlightArticles, setSpotlightArticles] = useState<NewsArticleDto[]>([]);
@@ -191,51 +196,60 @@ export default function CinemaNewsHubPage() {
     void loadHub(category);
   }, [category, loadHub]);
 
-  // Run targeted actor/movie search whenever debouncedQuery changes
+  // Run targeted actor/movie search whenever debouncedQuery changes (and reset cleanly when cleared)
   useEffect(() => {
     if (!debouncedQuery || debouncedQuery.length < 2) {
+      setSpotlightQuery(null);
+      setSpotlightArticles([]);
+      setSpotlightLoading(false);
       return;
     }
-    let active = true;
+    const controller = new AbortController();
     setSpotlightQuery(debouncedQuery);
     setSpotlightKind(searchKind);
     setSpotlightLoading(true);
     apiRequest<{ items: NewsArticleDto[] }>(
       `/v1/catalog/news/search?q=${encodeURIComponent(debouncedQuery)}&kind=${searchKind}&limit=12`,
+      { signal: controller.signal },
     )
       .then((res) => {
-        if (active) setSpotlightArticles(res.items ?? []);
+        if (!controller.signal.aborted) {
+          setSpotlightArticles(res.items ?? []);
+        }
       })
-      .catch(() => {
-        if (active) setSpotlightArticles([]);
+      .catch((err) => {
+        if (!isAbortError(err) && !controller.signal.aborted) {
+          setSpotlightArticles([]);
+        }
       })
       .finally(() => {
-        if (active) setSpotlightLoading(false);
+        if (!controller.signal.aborted) {
+          setSpotlightLoading(false);
+        }
       });
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [debouncedQuery, searchKind]);
 
   const triggerSpotlight = (query: string, kind: "actor" | "movie" | "all") => {
     setSearchKind(kind);
     setSearchInput(query);
-    setSpotlightQuery(query);
-    setSpotlightKind(kind);
-    setSpotlightLoading(true);
-    apiRequest<{ items: NewsArticleDto[] }>(
-      `/v1/catalog/news/search?q=${encodeURIComponent(query)}&kind=${kind}&limit=12`,
-    )
-      .then((res) => setSpotlightArticles(res.items ?? []))
-      .catch(() => setSpotlightArticles([]))
-      .finally(() => setSpotlightLoading(false));
+    flushNewsSearch(query);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const clearSpotlight = () => {
+  const clearSpotlight = (keepFocus = true) => {
     setSearchInput("");
+    flushNewsSearch("");
     setSpotlightQuery(null);
     setSpotlightArticles([]);
+    setSpotlightLoading(false);
+    if (keepFocus) {
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+    }
   };
 
   const handleQuickWatchlist = async (titleId: string) => {
@@ -292,25 +306,71 @@ export default function CinemaNewsHubPage() {
 
         {/* Live Search Bar */}
         <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              flushNewsSearch();
+            }}
+            role="search"
+            aria-label="Search live cinema and actor news"
+            className="relative flex-1"
+          >
+            {spotlightLoading ? (
+              <Loader2
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-amber-400"
+                aria-hidden="true"
+              />
+            ) : (
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+            )}
             <input
-              type="text"
+              ref={searchInputRef}
+              type="search"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  if (searchInput) {
+                    e.preventDefault();
+                    clearSpotlight(true);
+                  } else {
+                    searchInputRef.current?.blur();
+                  }
+                }
+              }}
               placeholder="Search live news about any actor, director, or upcoming movie (e.g. Zendaya, Dune, Nolan)..."
-              className="w-full rounded-2xl border border-white/12 bg-[#090d16] py-3 pl-10 pr-10 text-sm text-white placeholder-slate-500 outline-none transition focus:border-amber-400/60"
+              className={`w-full rounded-2xl border border-white/12 bg-[#090d16] py-3 pl-10 text-sm text-white placeholder-slate-500 outline-none transition focus:border-amber-400/60 ${
+                isSearchPending && searchInput.trim().length >= 2 ? "pr-12 sm:pr-28" : "pr-12"
+              }`}
             />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={clearSpotlight}
-                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+            <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+              {isSearchPending && searchInput.trim().length >= 2 && (
+                <button
+                  type="submit"
+                  className="hidden rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/25 sm:inline-block"
+                >
+                  Search ↵
+                </button>
+              )}
+              {searchInput && (
+                <button
+                  type="button"
+                  aria-label="Clear news search"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => clearSpotlight(true)}
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </form>
 
           <div className="flex gap-1.5 rounded-2xl border border-white/10 bg-[#090d16] p-1">
             {(
@@ -389,7 +449,7 @@ export default function CinemaNewsHubPage() {
               )}
               <button
                 type="button"
-                onClick={clearSpotlight}
+                onClick={() => clearSpotlight(false)}
                 className="inline-flex items-center gap-1 rounded-xl border border-white/15 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />

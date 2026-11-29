@@ -800,17 +800,26 @@ export default function LibraryPage() {
             />
             <input
               type="search"
+              autoComplete="off"
+              spellCheck={false}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && searchQuery) {
+                  e.preventDefault();
+                  setSearchQuery("");
+                }
+              }}
               placeholder="Search titles, genres, or your personal notes…"
-              className="w-full rounded-xl border border-white/10 bg-[#080b12] py-2 pl-9 pr-9 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60"
+              className="w-full rounded-xl border border-white/10 bg-[#080b12] py-2 pl-9 pr-10 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60"
             />
             {searchQuery && (
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setSearchQuery("")}
                 aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-white"
+                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>

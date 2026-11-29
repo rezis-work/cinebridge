@@ -440,16 +440,26 @@ export function FeedComposer({
             />
             <input
               type="search"
+              autoComplete="off"
+              spellCheck={false}
               value={movieQuery}
               onChange={(e) => setMovieQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
                   flushMovieSearch();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  if (movieQuery) {
+                    setMovieQuery("");
+                    flushMovieSearch("");
+                  } else {
+                    setShowMovieSearch(false);
+                  }
                 }
               }}
               placeholder="Search 1,000+ movies & series to tag…"
-              className="w-full rounded-xl border border-white/15 bg-[#111623] py-2 pl-8 pr-8 text-xs text-white placeholder:text-slate-500 focus:border-amber-400"
+              className="w-full rounded-xl border border-white/15 bg-[#111623] py-2 pl-8 pr-9 text-xs text-white placeholder:text-slate-500 focus:border-amber-400"
             />
             {searchingMovies ? (
               <Loader2
@@ -459,13 +469,19 @@ export function FeedComposer({
             ) : (
               <button
                 type="button"
+                aria-label={movieQuery ? "Clear movie search" : "Close movie search"}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
-                  setShowMovieSearch(false);
-                  setMovieQuery("");
+                  if (movieQuery) {
+                    setMovieQuery("");
+                    flushMovieSearch("");
+                  } else {
+                    setShowMovieSearch(false);
+                  }
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
               >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <X className="h-3 w-3" aria-hidden="true" />
               </button>
             )}
           </div>

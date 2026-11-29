@@ -117,24 +117,43 @@ export function TitleQuickPicker({
           aria-hidden="true"
         />
         <input
-          type="text"
+          type="search"
+          autoComplete="off"
+          spellCheck={false}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
               flushNow();
+            } else if (e.key === "Escape" && query) {
+              e.preventDefault();
+              setQuery("");
+              flushNow("");
             }
           }}
           placeholder={placeholder}
-          className="w-full rounded-xl border border-white/15 bg-[#080b12] py-2 pl-9 pr-8 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+          className="w-full rounded-xl border border-white/15 bg-[#080b12] py-2 pl-9 pr-9 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
         />
-        {loading && (
+        {loading ? (
           <Loader2
             className="absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-amber-300"
             aria-hidden="true"
           />
-        )}
+        ) : query ? (
+          <button
+            type="button"
+            aria-label="Clear film search"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setQuery("");
+              flushNow("");
+            }}
+            className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
 
       {results.length > 0 && (

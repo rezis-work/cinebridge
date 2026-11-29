@@ -11,6 +11,7 @@ import {
   Sparkles,
   Trophy,
   Users,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { ClubCard } from "@/components/clubs/club-card";
@@ -365,12 +366,31 @@ export default function ClubsPage() {
                   aria-hidden="true"
                 />
                 <input
-                  type="text"
+                  type="search"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={clubSearch}
                   onChange={(e) => setClubSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && clubSearch) {
+                      e.preventDefault();
+                      setClubSearch("");
+                    }
+                  }}
                   placeholder="Search clubs..."
-                  className="rounded-xl border border-white/15 bg-[#0d111b] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500"
+                  className="rounded-xl border border-white/15 bg-[#0d111b] py-1.5 pl-8 pr-8 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60"
                 />
+                {clubSearch && (
+                  <button
+                    type="button"
+                    aria-label="Clear clubs search"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setClubSearch("")}
+                    className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                )}
               </div>
 
               {account && (

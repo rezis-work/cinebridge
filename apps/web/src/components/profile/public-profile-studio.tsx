@@ -99,7 +99,9 @@ export function PublicProfileStudio({
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const [searchInput, setSearchInput] = useState("");
-  const { debouncedQuery } = useDebouncedSearchQuery(searchInput, { delayMs: 350 });
+  const { debouncedQuery, flushNow: flushPinSearch } = useDebouncedSearchQuery(searchInput, {
+    delayMs: 350,
+  });
   const [searchResults, setSearchResults] = useState<PinnedMovieItem[]>([]);
   const [searching, setSearching] = useState(false);
 
@@ -420,12 +422,35 @@ export function PublicProfileStudio({
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
-              type="text"
+              type="search"
+              autoComplete="off"
+              spellCheck={false}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && searchInput) {
+                  e.preventDefault();
+                  setSearchInput("");
+                  flushPinSearch("");
+                }
+              }}
               placeholder="Search catalog to pin..."
-              className="w-full rounded-xl border border-white/10 bg-[#0d1018] py-1.5 pl-8 pr-3 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400/50"
+              className="w-full rounded-xl border border-white/10 bg-[#0d1018] py-1.5 pl-8 pr-8 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400/50"
             />
+            {searchInput && (
+              <button
+                type="button"
+                aria-label="Clear pin search"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setSearchInput("");
+                  flushPinSearch("");
+                }}
+                className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            )}
             {(searchResults.length > 0 || searching) && (
               <div className="absolute right-0 top-full z-20 mt-1.5 w-full overflow-hidden rounded-2xl border border-white/15 bg-[#0d1018] shadow-2xl">
                 {searching ? (

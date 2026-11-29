@@ -429,16 +429,23 @@ export function MoviePickerModal({
                   <input
                     type="search"
                     autoFocus
+                    autoComplete="off"
+                    spellCheck={false}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
                         flushCatalogSearch();
+                      } else if (e.key === "Escape" && query) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setQuery("");
+                        flushCatalogSearch("");
                       }
                     }}
                     placeholder="Search any movie or series by title… (click posters to multi-select)"
-                    className="w-full rounded-xl border border-white/15 bg-[#111623] py-2.5 pl-9 pr-9 text-sm text-white placeholder:text-slate-500 focus:border-amber-400"
+                    className="w-full rounded-xl border border-white/15 bg-[#111623] py-2.5 pl-9 pr-10 text-sm text-white placeholder:text-slate-500 focus:border-amber-400"
                   />
                   {catalogLoading ? (
                     <Loader2
@@ -448,13 +455,15 @@ export function MoviePickerModal({
                   ) : query ? (
                     <button
                       type="button"
+                      aria-label="Clear catalog search"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setQuery("");
                         flushCatalogSearch("");
                       }}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white"
+                      className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
                     >
-                      <X className="h-4 w-4" aria-hidden="true" />
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   ) : null}
                 </div>
@@ -651,11 +660,31 @@ export function MoviePickerModal({
                 />
                 <input
                   type="search"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={librarySearch}
                   onChange={(e) => setLibrarySearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && librarySearch) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setLibrarySearch("");
+                    }
+                  }}
                   placeholder="Filter your library…"
-                  className="w-full rounded-xl border border-white/10 bg-[#111623] py-1.5 pl-8 pr-3 text-xs text-white"
+                  className="w-full rounded-xl border border-white/10 bg-[#111623] py-1.5 pl-8 pr-8 text-xs text-white"
                 />
+                {librarySearch && (
+                  <button
+                    type="button"
+                    aria-label="Clear library filter"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setLibrarySearch("")}
+                    className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                )}
               </div>
               <div className="flex flex-wrap gap-1">
                 {(

@@ -136,16 +136,22 @@ export function MovieSearchPicker({
         />
         <input
           type="search"
+          autoComplete="off"
+          spellCheck={false}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
               flushNow();
+            } else if (e.key === "Escape" && query) {
+              e.preventDefault();
+              setQuery("");
+              flushNow("");
             }
           }}
           placeholder="Search all 1,000+ movies & series (e.g. Dune, Interstellar, Oppenheimer)…"
-          className="w-full rounded-xl border border-white/15 bg-[#111623] py-2.5 pl-9 pr-9 text-sm text-white placeholder:text-slate-500 focus:border-amber-400"
+          className="w-full rounded-xl border border-white/15 bg-[#111623] py-2.5 pl-9 pr-10 text-sm text-white placeholder:text-slate-500 focus:border-amber-400"
         />
         {searching ? (
           <Loader2
@@ -155,14 +161,15 @@ export function MovieSearchPicker({
         ) : query ? (
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               setQuery("");
               flushNow("");
             }}
             aria-label="Clear movie search"
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-white"
+            className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         ) : null}
       </div>

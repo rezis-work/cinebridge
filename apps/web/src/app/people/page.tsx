@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Clapperboard, Film, Loader2, Search, Sparkles, User, X } from "lucide-react";
 import { PaginationBar } from "@/components/discover/pagination-bar";
@@ -65,6 +65,7 @@ export default function PeopleDirectoryPage() {
     if (q) setQuery(q);
   }, []);
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const { debouncedQuery, isPending: isSearchPending, flushNow } = useDebouncedSearchQuery(query, {
     delayMs: 400,
     minLength: 2,
@@ -145,17 +146,35 @@ export default function PeopleDirectoryPage() {
               <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-amber-400/80" />
             )}
             <input
+              ref={searchInputRef}
               type="search"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
                 setPage(1);
               }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  if (query) {
+                    e.preventDefault();
+                    setQuery("");
+                    flushNow("");
+                    setPage(1);
+                  } else {
+                    searchInputRef.current?.blur();
+                  }
+                }
+              }}
               placeholder="Search actors & directors (e.g. Christopher Nolan, Jennifer Lawrence)..."
-              className="w-full rounded-2xl border border-white/10 bg-[#07090f] py-3 pl-11 pr-24 text-sm text-white placeholder:text-slate-500"
+              className={`w-full rounded-2xl border border-white/10 bg-[#07090f] py-3 pl-11 text-sm text-white placeholder:text-slate-500 transition focus:border-amber-400/60 ${
+                isSearchPending && query.trim().length >= 2 ? "pr-12 sm:pr-28" : "pr-12"
+              }`}
             />
-            <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
-              {isSearchPending && (
+            <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+              {isSearchPending && query.trim().length >= 2 && (
                 <button
                   type="submit"
                   className="hidden rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/25 sm:inline-block"
@@ -167,14 +186,16 @@ export default function PeopleDirectoryPage() {
                 <button
                   type="button"
                   aria-label="Clear search"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     setQuery("");
                     flushNow("");
                     setPage(1);
+                    requestAnimationFrame(() => searchInputRef.current?.focus());
                   }}
-                  className="rounded-full bg-white/10 p-1 text-slate-300 hover:text-white"
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>

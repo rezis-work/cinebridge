@@ -301,12 +301,18 @@ export function MovieAlchemyPanel({
           />
           <input
             type="search"
+            autoComplete="off"
+            spellCheck={false}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
                 flushNow();
+              } else if (e.key === "Escape" && searchQuery) {
+                e.preventDefault();
+                setSearchQuery("");
+                flushNow("");
               }
             }}
             placeholder={
@@ -314,14 +320,27 @@ export function MovieAlchemyPanel({
                 ? "Search a film to ADD (e.g. Interstellar, Arrival, Dune, Parasite)…"
                 : "Search a film whose vibe you want to SUBTRACT…"
             }
-            className="w-full rounded-xl border border-white/15 bg-[#111623] py-2.5 pl-10 pr-9 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+            className="w-full rounded-xl border border-white/15 bg-[#111623] py-2.5 pl-10 pr-10 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
           />
-          {searching && (
+          {searching ? (
             <Loader2
               className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-amber-300"
               aria-hidden="true"
             />
-          )}
+          ) : searchQuery ? (
+            <button
+              type="button"
+              aria-label="Clear film search"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setSearchQuery("");
+                flushNow("");
+              }}
+              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
 
         {searchResults.length > 0 && (

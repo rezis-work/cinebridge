@@ -1,6 +1,14 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowDownUp,
@@ -142,6 +150,8 @@ const CURATED_PRESETS: CuratedPreset[] = [
   },
 ];
 
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 function DiscoverPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -201,7 +211,9 @@ function DiscoverPageContent() {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const resultsAnchorRef = useRef<HTMLElement>(null);
-  const lastSyncedQsRef = useRef<string | null>(null);
+  const spotlightWrapperRef = useRef<HTMLDivElement>(null);
+  const lastSpotlightHeightRef = useRef<number>(0);
+  const lastSyncedQsRef = useRef<string | null>(searchParams.toString());
 
   // Debounce free-text & numeric typed inputs (400ms) so typing never fires per-keystroke requests.
   // Clearing back to "" or pressing Enter runs immediately; discrete filter clicks run at 0ms.
@@ -227,7 +239,22 @@ function DiscoverPageContent() {
     minLength: 1,
   });
 
-  // Keyboard shortcuts: "/" focuses search, "Escape" clears search if focused
+  const handleClearSearch = useCallback(
+    (keepFocus = true) => {
+      setQuery("");
+      flushSearchQuery("");
+      setIncludeExternal(false);
+      setPage(1);
+      if (keepFocus) {
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+        });
+      }
+    },
+    [flushSearchQuery],
+  );
+
+  // Keyboard shortcuts: "/" focuses search, "Escape" clears search first, then blurs when empty
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -242,14 +269,17 @@ function DiscoverPageContent() {
         e.preventDefault();
         searchInputRef.current?.focus();
       } else if (e.key === "Escape" && document.activeElement === searchInputRef.current) {
-        setQuery("");
-        setPage(1);
-        searchInputRef.current?.blur();
+        if (searchInputRef.current?.value) {
+          e.preventDefault();
+          handleClearSearch(true);
+        } else {
+          searchInputRef.current?.blur();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [handleClearSearch]);
 
   // Load facets + spotlight trending titles once
   useEffect(() => {
@@ -461,6 +491,7 @@ function DiscoverPageContent() {
 
   const resetAllFilters = useCallback(() => {
     setQuery("");
+    flushSearchQuery("");
     setTypeFilter("");
     setSelectedGenres([]);
     setYearFrom("");
@@ -472,22 +503,27 @@ function DiscoverPageContent() {
     setSortBy("popularity");
     setIncludeExternal(false);
     setPage(1);
-  }, []);
+  }, [flushSearchQuery]);
 
-  const applyPreset = useCallback((preset: CuratedPreset) => {
-    const cfg = preset.apply();
-    setQuery("");
-    setTypeFilter(cfg.type ?? "");
-    setSelectedGenres(cfg.genres ?? []);
-    setYearFrom(cfg.yearFrom ?? "");
-    setYearTo(cfg.yearTo ?? "");
-    setRuntimeMin(cfg.runtimeMin ?? "");
-    setRuntimeMax(cfg.runtimeMax ?? "");
-    setLanguageFilter(cfg.language ?? "");
-    setStatusFilter(cfg.status ?? "");
-    setSortBy(cfg.sort ?? "popularity");
-    setPage(1);
-  }, []);
+  const applyPreset = useCallback(
+    (preset: CuratedPreset) => {
+      const cfg = preset.apply();
+      setQuery("");
+      flushSearchQuery("");
+      setIncludeExternal(false);
+      setTypeFilter(cfg.type ?? "");
+      setSelectedGenres(cfg.genres ?? []);
+      setYearFrom(cfg.yearFrom ?? "");
+      setYearTo(cfg.yearTo ?? "");
+      setRuntimeMin(cfg.runtimeMin ?? "");
+      setRuntimeMax(cfg.runtimeMax ?? "");
+      setLanguageFilter(cfg.language ?? "");
+      setStatusFilter(cfg.status ?? "");
+      setSortBy(cfg.sort ?? "popularity");
+      setPage(1);
+    },
+    [flushSearchQuery],
+  );
 
   const handlePageChange = useCallback((nextPage: number) => {
     setPage(nextPage);
@@ -508,6 +544,55 @@ function DiscoverPageContent() {
 
   const hasAnySearchOrFilter = Boolean(debouncedQuery) || activeFilterCount > 0;
   const showSpotlight = !hasAnySearchOrFilter && page === 1;
+  const prevShowSpotlightRef = useRef(showSpotlight);
+
+  // Keep the search bar anchored in place when Spotlight Hero mounts/unmounts during search & clear
+  useIsomorphicLayoutEffect(() => {
+    const prev = prevShowSpotlightRef.current;
+    prevShowSpotlightRef.current = showSpotlight;
+
+    if (prev === showSpotlight) {
+      if (showSpotlight && spotlightWrapperRef.current) {
+        lastSpotlightHeightRef.current = spotlightWrapperRef.current.offsetHeight + 28;
+      }
+      return;
+    }
+
+    if (prev && !showSpotlight) {
+      const delta = lastSpotlightHeightRef.current;
+      if (delta > 0 && window.scrollY > 0) {
+        window.scrollTo({
+          top: Math.max(0, window.scrollY - delta),
+          behavior: "instant" as ScrollBehavior,
+        });
+      }
+    } else if (!prev && showSpotlight) {
+      const el = spotlightWrapperRef.current;
+      const delta = el ? el.offsetHeight + 28 : lastSpotlightHeightRef.current;
+      if (delta > 0) {
+        lastSpotlightHeightRef.current = delta;
+        if (document.activeElement === searchInputRef.current) {
+          window.scrollTo({
+            top: window.scrollY + delta,
+            behavior: "instant" as ScrollBehavior,
+          });
+        }
+      }
+    }
+  }, [showSpotlight]);
+
+  // Keep spotlight height measurement fresh while visible (e.g., after WeeklyDropsStrip finishes loading)
+  useEffect(() => {
+    if (!showSpotlight || !spotlightWrapperRef.current || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const el = spotlightWrapperRef.current;
+    const ro = new ResizeObserver(() => {
+      lastSpotlightHeightRef.current = el.offsetHeight + 28;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showSpotlight]);
 
   const totalCount = results?.totalCount ?? results?.items.length ?? 0;
   const totalPages = results?.totalPages ?? Math.max(1, Math.ceil(totalCount / pageSize));
@@ -540,33 +625,35 @@ function DiscoverPageContent() {
         </div>
       )}
 
-      {/* Cinema Spotlight Hero (shown on default Discover landing) */}
+      {/* Cinema Spotlight Hero + Weekly Drops (shown on default Discover landing) */}
       {showSpotlight && (
-        <SpotlightHero
-          titles={spotlightTitles}
-          watchlistIds={watchlistIds}
-          savingWatchlistId={savingWatchlistId}
-          onToggleWatchlist={(id) => void handleToggleWatchlist(id)}
-          onSelectGenre={(slug) => toggleGenre(slug)}
-          isAuthenticated={Boolean(account)}
-          exploreLabel={t(locale, "discover.exploreTitle")}
-          watchlistLabel={t(locale, "discover.watchlist")}
-          inWatchlistLabel={t(locale, "discover.inWatchlist")}
-        />
-      )}
+        <div ref={spotlightWrapperRef} className="space-y-7">
+          <SpotlightHero
+            titles={spotlightTitles}
+            watchlistIds={watchlistIds}
+            savingWatchlistId={savingWatchlistId}
+            onToggleWatchlist={(id) => void handleToggleWatchlist(id)}
+            onSelectGenre={(slug) => toggleGenre(slug)}
+            isAuthenticated={Boolean(account)}
+            exploreLabel={t(locale, "discover.exploreTitle")}
+            watchlistLabel={t(locale, "discover.watchlist")}
+            inWatchlistLabel={t(locale, "discover.inWatchlist")}
+          />
 
-      {/* Upgrade 5B: Weekly Personal New Drops Strip (signed-in landing) */}
-      {showSpotlight && account && (
-        <WeeklyDropsStrip
-          enabled={Boolean(account)}
-          watchlistIds={watchlistIds}
-          onAddToWatchlist={async (titleId) => {
-            if (!watchlistIds.has(titleId)) {
-              await handleToggleWatchlist(titleId);
-            }
-          }}
-          compact
-        />
+          {/* Upgrade 5B: Weekly Personal New Drops Strip (signed-in landing) */}
+          {account && (
+            <WeeklyDropsStrip
+              enabled={Boolean(account)}
+              watchlistIds={watchlistIds}
+              onAddToWatchlist={async (titleId) => {
+                if (!watchlistIds.has(titleId)) {
+                  await handleToggleWatchlist(titleId);
+                }
+              }}
+              compact
+            />
+          )}
+        </div>
       )}
 
       {/* Command Search + Filter Studio */}
@@ -604,16 +691,25 @@ function DiscoverPageContent() {
               ref={searchInputRef}
               id="catalog-search-input"
               type="search"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
               value={query}
               onChange={(e) => {
-                setQuery(e.target.value);
+                const next = e.target.value;
+                setQuery(next);
                 setPage(1);
+                if (next.trim().length === 0) {
+                  setIncludeExternal(false);
+                }
               }}
               placeholder={t(locale, "discover.searchPlaceholder")}
-              className="w-full rounded-2xl border border-white/10 bg-[#07090f] py-3.5 pl-11 pr-28 text-sm text-white shadow-inner placeholder:text-slate-500 transition focus:border-amber-400/60"
+              className={`w-full rounded-2xl border border-white/10 bg-[#07090f] py-3.5 pl-11 text-sm text-white shadow-inner placeholder:text-slate-500 transition focus:border-amber-400/60 ${
+                isSearchPending && query.trim().length >= 2 ? "pr-12 sm:pr-28" : "pr-12"
+              }`}
             />
-            <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
-              {isSearchPending && (
+            <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+              {isSearchPending && query.trim().length >= 2 && (
                 <button
                   type="submit"
                   className="hidden rounded-lg border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-400/25 sm:inline-block"
@@ -625,17 +721,14 @@ function DiscoverPageContent() {
                 <button
                   type="button"
                   aria-label="Clear search query"
-                  onClick={() => {
-                    setQuery("");
-                    flushSearchQuery("");
-                    setPage(1);
-                  }}
-                  className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleClearSearch(true)}
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-slate-300 transition hover:bg-white/20 hover:text-white active:scale-95"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               ) : (
-                <kbd className="hidden rounded-md border border-white/15 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[11px] text-slate-400 sm:inline-block">
+                <kbd className="mr-1 hidden rounded-md border border-white/15 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[11px] text-slate-400 sm:inline-block">
                   /
                 </kbd>
               )}
