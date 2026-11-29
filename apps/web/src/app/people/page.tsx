@@ -59,6 +59,12 @@ export default function PeopleDirectoryPage() {
   const [data, setData] = useState<PeopleSearchResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const q = new URLSearchParams(window.location.search).get("q")?.trim();
+    if (q) setQuery(q);
+  }, []);
+
   const { debouncedQuery, isPending: isSearchPending, flushNow } = useDebouncedSearchQuery(query, {
     delayMs: 400,
     minLength: 2,

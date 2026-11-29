@@ -22,6 +22,12 @@ import {
 import type { ApiEnv } from "@cinebridge/config";
 import { CatalogAutoSyncService, type PrismaClient } from "@cinebridge/db";
 import { ForbiddenError, type TitleSummary } from "@cinebridge/domain";
+import {
+  CinemaNewsProvider,
+  type CinemaNewsCategory,
+  type TrendingActorBuzzItem,
+  type UpcomingMovieRadarItem,
+} from "@cinebridge/integrations";
 import type { Logger as PinoLogger } from "pino";
 import type {
   createOptionalAuthMiddleware,
@@ -77,6 +83,133 @@ export interface CatalogRouterDeps {
 
 export function createCatalogRouter(deps: CatalogRouterDeps): Router {
   const router = Router();
+  const newsProvider = new CinemaNewsProvider({
+    tmdbApiKey: deps.env?.TMDB_API_KEY,
+    tmdbBaseUrl: deps.env?.TMDB_API_BASE_URL,
+  });
+
+  const NewsQuerySchema = z.object({
+    category: z
+      .enum(["ALL", "UPCOMING_MOVIES", "ACTORS_CASTING", "TRAILERS_FIRST_LOOK", "INDUSTRY_AWARDS"])
+      .default("ALL"),
+    q: z.string().trim().max(100).optional(),
+    region: z.string().trim().length(2).default("US"),
+    limit: z.coerce.number().int().min(1).max(60).default(30),
+  });
+
+  const NewsSearchQuerySchema = z.object({
+    q: z.string().trim().min(2).max(100),
+    kind: z.enum(["all", "actor", "movie"]).default("all"),
+    limit: z.coerce.number().int().min(1).max(30).default(12),
+  });
+
+  router.get("/v1/catalog/news", async (req, res, next) => {
+    try {
+      const query = NewsQuerySchema.parse(req.query);
+      const [curatedArticles, rawUpcoming, rawActors] = await Promise.all([
+        query.q
+          ? newsProvider.searchEntityNews(query.q, "all", query.limit)
+          : newsProvider.getCuratedCinemaNews(),
+        newsProvider.getUpcomingMoviesRadar(query.region, 16),
+        newsProvider.getTrendingActorsBuzz(14),
+      ]);
+
+      // Filter by category when requested
+      const filteredArticles =
+        query.category === "ALL" || query.q
+          ? curatedArticles
+          : curatedArticles.filter((a) => a.category === (query.category as CinemaNewsCategory));
+
+      const articles = filteredArticles.slice(0, query.limit);
+
+      // Enrich upcoming movies with localTitleId & trending actors with localPersonId using 2 lightweight queries
+      let upcomingMovies: UpcomingMovieRadarItem[] = rawUpcoming;
+      let trendingActors: TrendingActorBuzzItem[] = rawActors;
+
+      if (deps.prisma && rawUpcoming.length > 0) {
+        try {
+          const tmdbIds = rawUpcoming.map((m) => String(m.tmdbId));
+          const titlesLower = rawUpcoming.map((m) => m.title);
+          const [extHits, titleHits] = await Promise.all([
+            deps.prisma.externalIdentifier.findMany({
+              where: {
+                provider: "tmdb",
+                entityType: "TITLE",
+                externalId: { in: tmdbIds },
+                titleId: { not: null },
+              },
+              select: { externalId: true, titleId: true },
+            }),
+            deps.prisma.title.findMany({
+              where: { canonicalTitle: { in: titlesLower }, isTombstoned: false },
+              select: { id: true, canonicalTitle: true },
+            }),
+          ]);
+          const byTmdb = new Map<string, string>();
+          for (const e of extHits) {
+            if (e.titleId) byTmdb.set(e.externalId, e.titleId);
+          }
+          const byName = new Map(titleHits.map((t) => [t.canonicalTitle.toLowerCase(), t.id]));
+          upcomingMovies = rawUpcoming.map((m) => ({
+            ...m,
+            localTitleId: byTmdb.get(String(m.tmdbId)) ?? byName.get(m.title.toLowerCase()) ?? null,
+          }));
+        } catch {
+          // Non-fatal enrichment
+        }
+      }
+
+      if (deps.prisma && rawActors.length > 0) {
+        try {
+          const names = rawActors.map((a) => a.name);
+          const peopleHits = await deps.prisma.person.findMany({
+            where: { canonicalName: { in: names } },
+            select: { id: true, canonicalName: true },
+          });
+          const byPersonName = new Map(
+            peopleHits.map((p) => [p.canonicalName.toLowerCase(), p.id]),
+          );
+          trendingActors = rawActors.map((a) => ({
+            ...a,
+            localPersonId: byPersonName.get(a.name.toLowerCase()) ?? null,
+          }));
+        } catch {
+          // Non-fatal enrichment
+        }
+      }
+
+      // Pick the best featured article (prefer one with a crisp cover image)
+      const featured = articles.find((a) => Boolean(a.imageUrl)) ?? articles[0] ?? null;
+      const remaining = featured ? articles.filter((a) => a.id !== featured.id) : articles;
+
+      res.status(200).json({
+        featured,
+        articles: remaining,
+        totalArticles: curatedArticles.length,
+        upcomingMovies,
+        trendingActors,
+        sources: [...new Set(curatedArticles.map((a) => a.source))].slice(0, 10),
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/v1/catalog/news/search", async (req, res, next) => {
+    try {
+      const query = NewsSearchQuerySchema.parse(req.query);
+      const items = await newsProvider.searchEntityNews(query.q, query.kind, query.limit);
+      res.status(200).json({
+        query: query.q,
+        kind: query.kind,
+        items,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
 
   router.get("/v1/catalog/facets", async (_req, res, next) => {
     try {

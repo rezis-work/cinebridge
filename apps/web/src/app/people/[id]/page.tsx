@@ -14,6 +14,7 @@ import {
   Film,
   Globe,
   MapPin,
+  Newspaper,
   Sparkles,
   Tv,
   User,
@@ -115,6 +116,46 @@ export default function PersonProfilePage() {
   const [deptFilter, setDeptFilter] = useState<"ALL" | "Acting" | "Directing" | "CREW">("ALL");
   const [mediaFilter, setMediaFilter] = useState<"ALL" | "MOVIE" | "SERIES">("ALL");
   const [sortBy, setSortBy] = useState<"newest" | "popularity" | "oldest">("newest");
+
+  const [actorNews, setActorNews] = useState<
+    Array<{
+      id: string;
+      title: string;
+      summary: string;
+      url: string;
+      source: string;
+      publishedAt: string;
+    }>
+  >([]);
+  const [loadingNews, setLoadingNews] = useState(false);
+
+  useEffect(() => {
+    if (!person?.canonicalName) return;
+    let active = true;
+    setLoadingNews(true);
+    apiRequest<{
+      items: Array<{
+        id: string;
+        title: string;
+        summary: string;
+        url: string;
+        source: string;
+        publishedAt: string;
+      }>;
+    }>(`/v1/catalog/news/search?q=${encodeURIComponent(person.canonicalName)}&kind=actor&limit=6`)
+      .then((res) => {
+        if (active) setActorNews(res.items ?? []);
+      })
+      .catch(() => {
+        if (active) setActorNews([]);
+      })
+      .finally(() => {
+        if (active) setLoadingNews(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [person?.canonicalName]);
 
   const loadPerson = useCallback(async () => {
     if (!personId) return;
@@ -704,6 +745,68 @@ export default function PersonProfilePage() {
           </div>
         </section>
       )}
+
+      {/* Latest News & Press About This Actor / Filmmaker */}
+      <section className="rounded-3xl border border-white/[0.08] bg-[#0d1018] p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Newspaper className="h-4 w-4 text-rose-300" />
+            <h2 className="text-base font-extrabold text-white">
+              Latest News &amp; Press — {person.canonicalName}
+            </h2>
+          </div>
+          <Link
+            href="/news"
+            className="inline-flex items-center gap-1 text-xs font-bold text-amber-300 hover:text-amber-200"
+          >
+            Open Full News Hub
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        {loadingNews ? (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-28 rounded-2xl cb-shimmer" />
+            ))}
+          </div>
+        ) : actorNews.length === 0 ? (
+          <p className="mt-3 text-xs text-slate-400">
+            No breaking headlines found for {person.canonicalName} right now.
+          </p>
+        ) : (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {actorNews.map((item) => (
+              <a
+                key={item.id}
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#131826] p-4 transition hover:border-rose-400/40"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-bold text-rose-200">{item.source}</span>
+                    <span className="text-slate-500">
+                      {new Date(item.publishedAt).toLocaleDateString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                      })}
+                    </span>
+                  </div>
+                  <h3 className="mt-1.5 line-clamp-3 text-xs font-bold leading-snug text-white group-hover:text-amber-200">
+                    {item.title}
+                  </h3>
+                </div>
+                <span className="mt-2.5 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300">
+                  Read article
+                  <ExternalLink className="h-3 w-3" />
+                </span>
+              </a>
+            ))}
+          </div>
+        )}
+      </section>
 
       <AttributionBar attributions={person.attributions} />
     </div>

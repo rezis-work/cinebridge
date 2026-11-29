@@ -17,6 +17,7 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Newspaper,
   Settings,
   Shield,
   Sparkles,
@@ -31,6 +32,7 @@ import { usePwaInstall } from "./pwa-provider";
 
 const PRIMARY_NAV = [
   { href: "/", labelKey: "nav.discover", icon: Compass },
+  { href: "/news", labelKey: "nav.news", icon: Newspaper },
   { href: "/library", labelKey: "nav.library", icon: Bookmark },
   { href: "/diary", labelKey: "nav.diary", icon: Ticket },
   { href: "/collections", labelKey: "nav.collections", icon: FolderHeart },

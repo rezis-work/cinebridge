@@ -3,6 +3,7 @@ export type LocaleCode = "en" | "ka";
 const DICTIONARY: Record<LocaleCode, Record<string, string>> = {
   en: {
     "nav.discover": "Discover",
+    "nav.news": "News & Buzz",
     "nav.companion": "AI Companion",
     "nav.community": "Community",
     "nav.clubs": "Clubs & Nights",
@@ -44,6 +45,7 @@ const DICTIONARY: Record<LocaleCode, Record<string, string>> = {
   },
   ka: {
     "nav.discover": "აღმოაჩინე",
+    "nav.news": "სიახლეები",
     "nav.companion": "AI ასისტენტი",
     "nav.community": "საზოგადოება",
     "nav.clubs": "კლუბები",
