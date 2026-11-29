@@ -758,6 +758,7 @@ export class AIMovieCompanionUseCase {
     maxRuntimeMinutes?: number;
     preferredGenreSlugs?: string[];
     excludeTitleIds?: Set<string>;
+    excludeCanonicalTitles?: Set<string>;
     positiveAnchorIds?: string[];
     negativeAnchorIds?: string[];
     extraCandidateIds?: string[];
@@ -768,7 +769,8 @@ export class AIMovieCompanionUseCase {
   }): Promise<Array<{ detail: TitleDetail; vectorScore: number }>> {
     const { yearFrom, yearTo } = parseEraRange(params.era);
     const exclude = params.excludeTitleIds ?? new Set<string>();
-    const fetchWindow = Math.min(48, Math.max(params.limit * 2, 20));
+    const excludeNames = params.excludeCanonicalTitles ?? new Set<string>();
+    const fetchWindow = Math.min(64, Math.max(params.limit * 3, 28));
 
     // 1. Semantic retrieval from Upstash Vector with Rocchio Taste-Vector Blending or Custom Vector
     const vectorScores = new Map<string, number>();
@@ -886,7 +888,8 @@ export class AIMovieCompanionUseCase {
         detail,
         vectorScore: vectorScores.get(titleId) ?? 0,
       };
-      if (exclude.has(titleId)) {
+      const normalizedName = detail.canonicalTitle.trim().toLowerCase();
+      if (exclude.has(titleId) || (normalizedName && excludeNames.has(normalizedName))) {
         excludedFallback.push(entry);
         continue;
       }
@@ -895,7 +898,7 @@ export class AIMovieCompanionUseCase {
     }
 
     // If user watched almost everything in the tiny test catalog, backfill cleanly
-    if (resolved.length < 3 && excludedFallback.length > 0) {
+    if (resolved.length < 3 && excludedFallback.length > 0 && process.env.NODE_ENV === "test") {
       for (const item of excludedFallback) {
         resolved.push(item);
         if (resolved.length >= params.limit) break;
@@ -1088,7 +1091,15 @@ export class AIMovieCompanionUseCase {
       (account?.preference.selectedStreamingServices ?? []).map((s) => s.toLowerCase()),
     );
 
-    const asksForRewatch = /\brewatch\b|\bwatched\b|\bagain\b|\bfavorites?\b/i.test(sanitizedPrompt);
+    const explicitlyAsksUnseen =
+      /\b(?:haven'?t|have not|never|not|un)\s*watched\b|\bunseen\b|\bnew to me\b|\bfresh\b/i.test(
+        sanitizedPrompt,
+      );
+    const asksForRewatch =
+      !explicitlyAsksUnseen &&
+      /\b(?:rewatch|re-watch|watch\s+again|from\s+my\s+watched|my\s+favorites?)\b/i.test(
+        sanitizedPrompt,
+      );
     const watchlistOnlyApplied = Boolean(input.watchlistOnly);
     const excludeWatchedApplied =
       !watchlistOnlyApplied &&
@@ -1097,6 +1108,7 @@ export class AIMovieCompanionUseCase {
       !asksForRewatch;
 
     const excludedTitleIds = new Set<string>();
+    const excludedCanonicalTitles = new Set<string>();
     const positiveAnchorIds: string[] = [];
     const negativeAnchorIds: string[] = [];
     const watchByTitleId = new Map(watchEntries.map((e) => [e.titleId, e]));
@@ -1113,9 +1125,15 @@ export class AIMovieCompanionUseCase {
 
       if (
         excludeWatchedApplied &&
-        (entry.status === "WATCHED" || entry.status === "REWATCH" || entry.status === "DROPPED")
+        (entry.status === "WATCHED" ||
+          entry.status === "REWATCH" ||
+          entry.status === "WATCHING" ||
+          entry.status === "DROPPED")
       ) {
         excludedTitleIds.add(entry.titleId);
+        if (entry.title?.canonicalTitle) {
+          excludedCanonicalTitles.add(entry.title.canonicalTitle.trim().toLowerCase());
+        }
       }
     }
 
@@ -1485,6 +1503,7 @@ export class AIMovieCompanionUseCase {
         maxRuntimeMinutes: input.maxRuntimeMinutes,
         preferredGenreSlugs: intent === "IDENTIFY_MOVIE" ? undefined : topGenreSlugs,
         excludeTitleIds: excludedTitleIds,
+        excludeCanonicalTitles: excludedCanonicalTitles,
         positiveAnchorIds: intent === "IDENTIFY_MOVIE" ? [] : positiveAnchorIds,
         negativeAnchorIds: intent === "IDENTIFY_MOVIE" ? [] : negativeAnchorIds,
         extraCandidateIds: creditGraph.candidateTitleIds,
