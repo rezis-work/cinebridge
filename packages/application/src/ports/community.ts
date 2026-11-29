@@ -52,6 +52,10 @@ export interface CommunityRepository {
   ): Promise<Club>;
   findClubById(clubId: string, viewerUserId: string | null): Promise<Club | null>;
   listVisibleClubs(viewerUserId: string | null, limit: number): Promise<Club[]>;
+  listClubMembers?(
+    clubId: string,
+    limit?: number,
+  ): Promise<Array<{ userId: string; username: string; displayName: string }>>;
   getClubMember(clubId: string, userId: string): Promise<ClubMember | null>;
   upsertClubMember(
     clubId: string,

@@ -507,4 +507,114 @@ export class OpenAIProvider implements AIProvider {
       return this.fallback.parseRedactedTicketText(input);
     }
   }
+
+  async parseTicketImage(input: {
+    imageDataUrl: string;
+    visitedDateHint?: string | null;
+  }) {
+    if (!this.apiKey) {
+      return {
+        titleGuess: null,
+        cinemaName: null,
+        auditorium: null,
+        seat: null,
+        format: "TWO_D" as const,
+        visitedAt: input.visitedDateHint ?? null,
+        ticketPriceMinor: null,
+        currencyCode: null,
+        confidence: 0.25,
+        extractedSummary: "Vision OCR unavailable without OpenAI API key configured.",
+        promptTokens: 0,
+        completionTokens: 0,
+        estimatedCostMicros: 0,
+      };
+    }
+
+    const VisionTicketSchema = OpenAITicketOcrSchema.extend({
+      extractedSummary: z.string().nullable().optional(),
+    });
+
+    try {
+      return await this.executor.execute(async () => {
+        const systemPrompt =
+          "You are CineBridge's privacy-first Cinema Ticket Vision OCR extractor. " +
+          "Read the cinema ticket photo and extract ONLY screening metadata. " +
+          "STRICT PRIVACY RULE: NEVER copy or include personal names, emails, phone numbers, card numbers, booking reference codes, or QR/barcode strings in any field. " +
+          "Return strict JSON matching: { titleGuess, cinemaName, auditorium, seat, format (TWO_D|THREE_D|IMAX|DOLBY|FOUR_DX|SCREENX|OTHER), visitedAt (YYYY-MM-DD or null), ticketPriceMinor (integer minor units e.g. 2950 for 29.50 or null), currencyCode (3-letter ISO e.g. GEL/USD/EUR or null), confidence (0..1), extractedSummary (1 short PII-free line summarizing the screening) }.";
+
+        const res = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: this.modelName,
+            temperature: 0.1,
+            response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: systemPrompt },
+              {
+                role: "user",
+                content: [
+                  {
+                    type: "text",
+                    text: input.visitedDateHint
+                      ? `Extract screening details from this ticket photo. Date hint: ${input.visitedDateHint}`
+                      : "Extract screening details from this cinema ticket photo.",
+                  },
+                  {
+                    type: "image_url",
+                    image_url: {
+                      url: input.imageDataUrl,
+                      detail: "high",
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        });
+
+        if (!res.ok) {
+          const err = new Error(`OpenAI Vision HTTP ${res.status}`) as Error & { status?: number };
+          err.status = res.status;
+          throw err;
+        }
+
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+          usage?: { prompt_tokens?: number; completion_tokens?: number };
+        };
+        const rawContent = data.choices?.[0]?.message?.content;
+        if (!rawContent) throw new Error("OpenAI Vision returned empty content");
+        const output = VisionTicketSchema.parse(JSON.parse(rawContent));
+        const promptTokens = data.usage?.prompt_tokens ?? 350;
+        const completionTokens = data.usage?.completion_tokens ?? 120;
+        return {
+          ...output,
+          extractedSummary: output.extractedSummary ?? null,
+          promptTokens,
+          completionTokens,
+          estimatedCostMicros: Math.round(promptTokens * 0.15 + completionTokens * 0.6),
+        };
+      });
+    } catch {
+      return {
+        titleGuess: null,
+        cinemaName: null,
+        auditorium: null,
+        seat: null,
+        format: "TWO_D" as const,
+        visitedAt: input.visitedDateHint ?? null,
+        ticketPriceMinor: null,
+        currencyCode: null,
+        confidence: 0.2,
+        extractedSummary: "Could not read ticket image clearly. Try a brighter photo or paste booking text.",
+        promptTokens: 0,
+        completionTokens: 0,
+        estimatedCostMicros: 0,
+      };
+    }
+  }
 }

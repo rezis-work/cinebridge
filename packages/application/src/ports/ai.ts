@@ -68,6 +68,9 @@ export interface AICompanionRankingInput {
   aiPicksUserLoved?: string[];
   aiPicksUserDisliked?: string[];
   dismissedTitles?: string[];
+  groupBlendSummary?: string | null;
+  creditGraphContext?: string | null;
+  watchlistOnly?: boolean;
   watchedCount?: number;
   excludeWatched?: boolean;
   conversationHistory?: Array<{ role: "USER" | "ASSISTANT"; content: string }>;
@@ -77,6 +80,8 @@ export interface AICompanionRankingInput {
     releaseYear: number | null;
     type: "MOVIE" | "SERIES";
     genres: string[];
+    directors?: string[];
+    topCast?: string[];
     synopsis: string | null;
     matchesUserSubscription: boolean;
     vectorScore: number;
@@ -137,6 +142,25 @@ export interface AIProvider {
     ticketPriceMinor: number | null;
     currencyCode: string | null;
     confidence: number;
+    promptTokens: number;
+    completionTokens: number;
+    estimatedCostMicros: number;
+  }>;
+
+  parseTicketImage?(input: {
+    imageDataUrl: string;
+    visitedDateHint?: string | null;
+  }): Promise<{
+    titleGuess: string | null;
+    cinemaName: string | null;
+    auditorium: string | null;
+    seat: string | null;
+    format: ScreeningFormat;
+    visitedAt: string | null;
+    ticketPriceMinor: number | null;
+    currencyCode: string | null;
+    confidence: number;
+    extractedSummary?: string | null;
     promptTokens: number;
     completionTokens: number;
     estimatedCostMicros: number;

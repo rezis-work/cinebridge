@@ -50,6 +50,40 @@ export interface TasteDnaDto {
   aiModel: string;
 }
 
+export interface GroupMemberMatchDto {
+  userId: string;
+  username: string;
+  displayName: string;
+  matchPct: number;
+}
+
+export interface BlendMemberSummaryDto {
+  userId: string;
+  username: string;
+  displayName: string;
+  topGenres: string[];
+}
+
+export interface BlendCandidatesDto {
+  friends: Array<{
+    userId: string;
+    username: string;
+    displayName: string;
+  }>;
+  clubs: Array<{
+    id: string;
+    name: string;
+    memberCount: number;
+    focusGenres: string[];
+  }>;
+}
+
+export interface StreamProgressStep {
+  step: string;
+  label: string;
+  detail?: string;
+}
+
 export interface GroundedRecDto {
   id: string;
   titleId: string;
@@ -64,6 +98,7 @@ export interface GroundedRecDto {
   tradeoffs: string | null;
   feedback?: RecommendationFeedback;
   feedbackReason?: string | null;
+  groupCompatibility?: GroupMemberMatchDto[];
   matchesUserSubscription: boolean;
 }
 
@@ -77,6 +112,8 @@ export interface ChatReplyDto {
   usedPrivateDiaryContext: boolean;
   spoilerSafeApplied: boolean;
   excludeWatchedApplied?: boolean;
+  watchlistOnlyApplied?: boolean;
+  blendedMembers?: BlendMemberSummaryDto[];
   pipelineTrace?: string[];
   providerId: string;
   modelName: string;
@@ -94,8 +131,52 @@ export interface ChatTurn {
   providerId?: string;
   modelName?: string;
   excludeWatchedApplied?: boolean;
+  watchlistOnlyApplied?: boolean;
+  blendedMembers?: BlendMemberSummaryDto[];
   usedPrivateDiaryContext?: boolean;
   createdAt: string;
+}
+
+export interface MovieAlchemyResultDto {
+  formulaLabel: string;
+  includeTitles: Array<{
+    id: string;
+    canonicalTitle: string;
+    releaseYear: number | null;
+    posterUrl: string | null;
+  }>;
+  subtractTitles: Array<{
+    id: string;
+    canonicalTitle: string;
+    releaseYear: number | null;
+    posterUrl: string | null;
+  }>;
+  subtractVibe: string | null;
+  assistantMessage: string;
+  recommendations: GroundedRecDto[];
+  pipelineTrace: string[];
+}
+
+export interface WeeklyDropItemDto {
+  titleId: string;
+  canonicalTitle: string;
+  type: "MOVIE" | "SERIES";
+  releaseDate: string | null;
+  releaseYear: number | null;
+  runtimeMinutes: number | null;
+  posterUrl: string | null;
+  genres: string[];
+  matchPct: number;
+  badge: "NEW_RELEASE" | "UPCOMING_DROP" | "EPISODE_DROP";
+  episodeLabel?: string | null;
+  whyForYou: string;
+}
+
+export interface WeeklyPersonalDropsDto {
+  generatedAt: string;
+  tasteVectorUsed: boolean;
+  topGenresUsed: string[];
+  items: WeeklyDropItemDto[];
 }
 
 export interface ConversationSummaryDto {

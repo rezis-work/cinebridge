@@ -153,6 +153,23 @@ export class PrismaCommunityRepository implements CommunityRepository {
     return rows.map((r) => this.mapClub(r, viewerUserId));
   }
 
+  async listClubMembers(
+    clubId: string,
+    limit = 12,
+  ): Promise<Array<{ userId: string; username: string; displayName: string }>> {
+    const rows = await this.prisma.clubMember.findMany({
+      where: { clubId, status: "ACTIVE" },
+      take: limit,
+      orderBy: { joinedAt: "asc" },
+      include: { user: { include: { profile: true } } },
+    });
+    return rows.map((r) => ({
+      userId: r.userId,
+      username: r.user.profile?.username ?? r.user.email.split("@")[0] ?? "member",
+      displayName: r.user.profile?.displayName ?? r.user.profile?.username ?? "Member",
+    }));
+  }
+
   async getClubMember(clubId: string, userId: string): Promise<ClubMember | null> {
     const row = await this.prisma.clubMember.findUnique({
       where: { clubId_userId: { clubId, userId } },

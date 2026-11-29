@@ -4,14 +4,19 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Bookmark,
+  Camera,
   Check,
+  CheckCircle2,
   Clock,
   Copy,
   Cpu,
   FileText,
   Film,
+  FlaskConical,
   FolderPlus,
   History,
+  ImagePlus,
   Loader2,
   Lock,
   MessageSquarePlus,
@@ -22,14 +27,20 @@ import {
   Ticket,
   Trash2,
   Trophy,
+  Tv,
+  Users,
   Wand2,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { AiMessageRenderer } from "@/components/companion/ai-message-renderer";
+import { MovieAlchemyPanel } from "@/components/companion/movie-alchemy-panel";
 import { RecapQuizPanel } from "@/components/companion/recap-quiz-panel";
 import { RecommendationCard } from "@/components/companion/recommendation-card";
 import { TasteDnaStrip } from "@/components/companion/taste-dna-strip";
+import { WeeklyDropsStrip } from "@/components/companion/weekly-drops-strip";
 import type {
+  BlendCandidatesDto,
   ChatReplyDto,
   ChatTurn,
   CollectionSuggestDto,
@@ -39,11 +50,18 @@ import type {
   QuotaDto,
   RecapDto,
   RecommendationFeedback,
+  StreamProgressStep,
   TasteDnaDto,
 } from "@/components/companion/types";
-import { apiRequest, ApiClientError, optimizePosterUrl } from "@/lib/api-client";
+import {
+  API_BASE_URL,
+  apiRequest,
+  ApiClientError,
+  getStoredToken,
+  optimizePosterUrl,
+} from "@/lib/api-client";
 
-type CompanionTab = "chat" | "collection" | "ocr" | "recap";
+type CompanionTab = "chat" | "alchemy" | "collection" | "ocr" | "recap";
 
 const MOOD_CHIPS = [
   "Atmospheric Sci-Fi",
@@ -75,6 +93,10 @@ const SAMPLE_TICKET_TEXT =
 
 function formatTraceStep(step: string): string {
   if (step.startsWith("rag:")) return `RAG ${step.replace("rag:", "")}`;
+  if (step === "watchlist_scoped") return "Watchlist Only";
+  if (step === "group_taste_blended") return "Group Taste Blend";
+  if (step === "credit_graph_traversed") return "Cast/Director Graph";
+  if (step === "alchemy_vector_math") return "Alchemy Vector Math";
   if (step === "taste_vector_blended") return "Taste Vector Blended";
   if (step === "analyze_taste") return "Taste DNA";
   if (step === "langgraph_score_and_select") return "LangGraph Rank";
@@ -82,6 +104,39 @@ function formatTraceStep(step: string): string {
   if (step === "rescue_rank" || step === "self_correct_rescue_rank") return "Grounding Rescue";
   if (step === "local_fallback_rank") return "Taste Ranker";
   return step.replace(/_/g, " ");
+}
+
+/**
+ * Compresses an uploaded smartphone/desktop ticket photo to a crisp <= 1400px JPEG data URL
+ * so GPT-4o Vision reads every word clearly while keeping upload payload light & fast.
+ */
+async function compressTicketPhotoToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image file"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Unsupported image format"));
+      img.onload = () => {
+        const maxSide = 1400;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", 0.84));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function formatShortDate(iso: string): string {
@@ -120,6 +175,20 @@ export default function CompanionPage() {
   const [era, setEra] = useState("");
   const [excludeWatched, setExcludeWatched] = useState(true);
   const [includeDiary, setIncludeDiary] = useState(false);
+  const [watchlistOnly, setWatchlistOnly] = useState(false);
+  const [onlyOnMySubscriptions, setOnlyOnMySubscriptions] = useState(false);
+
+  // Upgrade 1: Live SSE Streaming state
+  const [streamingSteps, setStreamingSteps] = useState<StreamProgressStep[]>([]);
+  const [streamingReply, setStreamingReply] = useState("");
+
+  // Upgrade 2: Multi-User Taste Blend state
+  const [blendCandidates, setBlendCandidates] = useState<BlendCandidatesDto | null>(null);
+  const [showBlendBar, setShowBlendBar] = useState(false);
+  const [selectedBlendClubId, setSelectedBlendClubId] = useState<string>("");
+  const [selectedBlendFriends, setSelectedBlendFriends] = useState<string[]>([]);
+  const [customFriendInput, setCustomFriendInput] = useState("");
+
   const [busy, setBusy] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
@@ -132,9 +201,13 @@ export default function CompanionPage() {
   const [creatingShelf, setCreatingShelf] = useState(false);
   const [createdCollectionId, setCreatedCollectionId] = useState<string | null>(null);
 
-  // Ticket OCR state
+  // Ticket OCR state (Photo Vision + Paste Text)
+  const [ocrMode, setOcrMode] = useState<"photo" | "text">("photo");
+  const [ticketImageDataUrl, setTicketImageDataUrl] = useState<string | null>(null);
+  const [ticketImageName, setTicketImageName] = useState<string | null>(null);
   const [ticketText, setTicketText] = useState("");
   const [ocrDraft, setOcrDraft] = useState<OcrDraftDto | null>(null);
+  const ticketFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Recap & Quiz state
   const [recapYear, setRecapYear] = useState(2026);
@@ -143,7 +216,7 @@ export default function CompanionPage() {
   const loadBootstrap = useCallback(async () => {
     if (!account) return;
     try {
-      const [c, q, t, convRes, wlRes] = await Promise.all([
+      const [c, q, t, convRes, wlRes, blendRes] = await Promise.all([
         apiRequest<ConsentDto>("/v1/ai/consent"),
         apiRequest<QuotaDto>("/v1/ai/quota"),
         apiRequest<TasteDnaDto>("/v1/ai/taste-profile"),
@@ -151,12 +224,17 @@ export default function CompanionPage() {
         apiRequest<{ items: Array<{ titleId: string }> }>(
           "/v1/me/watch-history?status=WATCH_LATER&limit=100",
         ).catch(() => ({ items: [] })),
+        apiRequest<BlendCandidatesDto>("/v1/ai/blend-candidates").catch(() => ({
+          friends: [],
+          clubs: [],
+        })),
       ]);
       setConsent(c);
       setQuota(q);
       setTaste(t);
       setConversations(convRes.items ?? []);
       setWatchlistIds(new Set((wlRes.items ?? []).map((i) => i.titleId)));
+      setBlendCandidates(blendRes);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to load AI Companion");
     }
@@ -269,6 +347,7 @@ export default function CompanionPage() {
       maxRuntimeMinutes?: number;
       era?: string;
       startFresh?: boolean;
+      watchlistOnly?: boolean;
     },
   ) => {
     const trimmed = text.trim();
@@ -278,6 +357,8 @@ export default function CompanionPage() {
     setBusy(true);
     setError(null);
     setNotice(null);
+    setStreamingSteps([]);
+    setStreamingReply("");
 
     const activeConvId = overrides?.startFresh ? undefined : conversationId;
     if (overrides?.startFresh) {
@@ -294,21 +375,22 @@ export default function CompanionPage() {
     setTurns((prev) => [...prev, optimisticUserTurn]);
     setMessage("");
 
-    try {
-      const reply = await apiRequest<ChatReplyDto>("/v1/ai/chat", {
-        method: "POST",
-        body: JSON.stringify({
-          conversationId: activeConvId,
-          message: trimmed,
-          mood: (overrides?.mood ?? mood).trim() || undefined,
-          maxRuntimeMinutes: overrides?.maxRuntimeMinutes ?? maxRuntime,
-          era: (overrides?.era ?? era).trim() || undefined,
-          countryCode: country,
-          includePrivateDiary: Boolean(consent?.allowPrivateDiaryContext && includeDiary),
-          excludeWatched,
-        }),
-      });
+    const requestBody = {
+      conversationId: activeConvId,
+      message: trimmed,
+      mood: (overrides?.mood ?? mood).trim() || undefined,
+      maxRuntimeMinutes: overrides?.maxRuntimeMinutes ?? maxRuntime,
+      era: (overrides?.era ?? era).trim() || undefined,
+      countryCode: country,
+      includePrivateDiary: Boolean(consent?.allowPrivateDiaryContext && includeDiary),
+      excludeWatched,
+      watchlistOnly: overrides?.watchlistOnly ?? watchlistOnly,
+      onlyOnMySubscriptions,
+      ...(selectedBlendClubId ? { blendClubId: selectedBlendClubId } : {}),
+      ...(selectedBlendFriends.length > 0 ? { blendMemberUsernames: selectedBlendFriends } : {}),
+    };
 
+    const commitReply = async (reply: ChatReplyDto) => {
       setConversationId(reply.conversationId);
       const assistantTurn: ChatTurn = {
         id: `assistant-${Date.now()}`,
@@ -322,16 +404,110 @@ export default function CompanionPage() {
         providerId: reply.providerId,
         modelName: reply.modelName,
         excludeWatchedApplied: reply.excludeWatchedApplied,
+        watchlistOnlyApplied: reply.watchlistOnlyApplied,
+        blendedMembers: reply.blendedMembers,
         usedPrivateDiaryContext: reply.usedPrivateDiaryContext,
         createdAt: new Date().toISOString(),
       };
+      setStreamingReply("");
+      setStreamingSteps([]);
       setTurns((prev) => [...prev, assistantTurn]);
       await refreshQuotaAndThreads();
       setTimeout(() => threadEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 80);
+    };
+
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const token = getStoredToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const res = await fetch(`${API_BASE_URL}/v1/ai/chat/stream`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify(requestBody),
+      });
+
+      if (!res.ok || !res.body) {
+        // Fallback to standard JSON endpoint if SSE is unavailable
+        const reply = await apiRequest<ChatReplyDto>("/v1/ai/chat", {
+          method: "POST",
+          body: JSON.stringify(requestBody),
+        });
+        await commitReply(reply);
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalReply: ChatReplyDto | null = null;
+      let streamError: string | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let sepIdx = buffer.indexOf("\n\n");
+        while (sepIdx !== -1) {
+          const rawFrame = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          sepIdx = buffer.indexOf("\n\n");
+
+          let eventName = "message";
+          const dataLines: string[] = [];
+          for (const line of rawFrame.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length === 0) continue;
+
+          try {
+            const payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+            if (eventName === "progress") {
+              const stepObj: StreamProgressStep = {
+                step: String(payload.step ?? "working"),
+                label: String(payload.label ?? "Working…"),
+                detail: typeof payload.detail === "string" ? payload.detail : undefined,
+              };
+              setStreamingSteps((prev) => {
+                if (prev.some((s) => s.step === stepObj.step)) return prev;
+                return [...prev, stepObj];
+              });
+            } else if (eventName === "token" && typeof payload.delta === "string") {
+              setStreamingReply((prev) => prev + payload.delta);
+            } else if (eventName === "result") {
+              finalReply = payload as unknown as ChatReplyDto;
+            } else if (eventName === "error") {
+              streamError = typeof payload.message === "string" ? payload.message : "Stream error";
+            }
+          } catch {
+            // Ignore malformed SSE keepalive frames
+          }
+        }
+      }
+
+      if (streamError) {
+        throw new Error(streamError);
+      }
+      if (finalReply) {
+        await commitReply(finalReply);
+      } else {
+        throw new Error("Stream ended before response completed");
+      }
     } catch (err) {
       setTurns((prev) => prev.filter((t) => t.id !== optimisticUserTurn.id));
       setMessage(trimmed);
-      setError(err instanceof ApiClientError ? err.message : "AI chat request failed");
+      setStreamingSteps([]);
+      setStreamingReply("");
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "AI chat request failed",
+      );
     } finally {
       setBusy(false);
     }
@@ -484,15 +660,35 @@ export default function CompanionPage() {
     }
   };
 
+  const handleTicketPhotoSelect = async (file: File | null) => {
+    if (!file) return;
+    setError(null);
+    try {
+      const dataUrl = await compressTicketPhotoToDataUrl(file);
+      setTicketImageDataUrl(dataUrl);
+      setTicketImageName(file.name);
+      setOcrMode("photo");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load ticket photo");
+    }
+  };
+
   const handleTicketOcr = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ticketText.trim() || busy) return;
+    if (busy) return;
+    if (ocrMode === "photo" && !ticketImageDataUrl) return;
+    if (ocrMode === "text" && !ticketText.trim()) return;
+
     setBusy(true);
     setError(null);
     try {
       const draft = await apiRequest<OcrDraftDto>("/v1/ai/diary/ocr", {
         method: "POST",
-        body: JSON.stringify({ rawTicketText: ticketText }),
+        body: JSON.stringify(
+          ocrMode === "photo"
+            ? { imageDataUrl: ticketImageDataUrl }
+            : { rawTicketText: ticketText },
+        ),
       });
       setOcrDraft(draft);
       await refreshQuotaAndThreads();
@@ -728,6 +924,14 @@ export default function CompanionPage() {
         onSurpriseMe={handleSurpriseMe}
       />
 
+      {/* Upgrade 5B: Weekly Personal Drops Strip */}
+      <WeeklyDropsStrip
+        enabled={Boolean(account)}
+        watchlistIds={watchlistIds}
+        onAddToWatchlist={(titleId, titleName) => handleAddToWatchlist(titleId, titleName)}
+        compact
+      />
+
       {/* Alerts */}
       {error && (
         <div
@@ -756,8 +960,9 @@ export default function CompanionPage() {
         {(
           [
             ["chat", "Cinema Concierge", Sparkles],
+            ["alchemy", "Movie Alchemy", FlaskConical],
             ["collection", "AI Shelf Curator", FolderPlus],
-            ["ocr", "Ticket OCR", FileText],
+            ["ocr", "Ticket Vision OCR", Camera],
             ["recap", "Wrapped & Quiz", Trophy],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -921,6 +1126,17 @@ export default function CompanionPage() {
                                   Unseen Only
                                 </span>
                               )}
+                              {turn.watchlistOnlyApplied && (
+                                <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                                  Watchlist Tonight
+                                </span>
+                              )}
+                              {turn.blendedMembers && turn.blendedMembers.length > 1 && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+                                  <Users className="h-3 w-3" aria-hidden="true" />
+                                  Blended ({turn.blendedMembers.map((m) => m.displayName).join(" + ")})
+                                </span>
+                              )}
                               {turn.usedPrivateDiaryContext && (
                                 <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
                                   Diary Context
@@ -1030,12 +1246,74 @@ export default function CompanionPage() {
                   )}
 
                   {busy && (
-                    <div className="flex items-center gap-3 rounded-2xl border border-violet-400/30 bg-[#080b12] px-4 py-3.5 text-xs text-violet-200">
-                      <Loader2 className="h-4 w-4 animate-spin text-amber-300" aria-hidden="true" />
-                      <span>
-                        <strong>LangGraph Concierge</strong>: Reading Taste DNA → Vector RAG Search
-                        → Verifying Grounded Catalog IDs…
-                      </span>
+                    <div className="space-y-3">
+                      {/* Upgrade 1: Live Real-Time LangGraph Pipeline Stepper */}
+                      <div className="rounded-2xl border border-violet-400/30 bg-[#080b12] p-4">
+                        <div className="flex items-center gap-2 text-xs font-extrabold text-white">
+                          <Loader2
+                            className="h-4 w-4 animate-spin text-amber-300"
+                            aria-hidden="true"
+                          />
+                          <span>LangGraph Concierge Live Pipeline</span>
+                        </div>
+                        <div className="mt-2.5 space-y-1.5">
+                          {(streamingSteps.length > 0
+                            ? streamingSteps
+                            : [
+                                {
+                                  step: "connecting",
+                                  label: "Reading Taste DNA & waking Upstash Vector RAG…",
+                                },
+                              ]
+                          ).map((st, idx, arr) => {
+                            const isDone = idx < arr.length - 1 || streamingReply.length > 0;
+                            return (
+                              <div
+                                key={`${st.step}-${idx}`}
+                                className="flex items-center gap-2 text-xs"
+                              >
+                                {isDone ? (
+                                  <CheckCircle2
+                                    className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Loader2
+                                    className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-300"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span className={isDone ? "text-slate-400" : "font-medium text-violet-100"}>
+                                  {st.label}
+                                </span>
+                                {st.detail && (
+                                  <span className="hidden truncate text-[11px] text-slate-500 sm:inline">
+                                    — {st.detail}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Live Token-Streamed Concierge Reply */}
+                      {streamingReply && (
+                        <article className="overflow-hidden rounded-2xl rounded-bl-sm border border-amber-400/30 bg-[#080b12]">
+                          <div className="flex items-center gap-2 border-b border-white/[0.07] bg-white/[0.02] px-4 py-2">
+                            <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                            <span className="text-xs font-extrabold text-white">
+                              CineBridge Concierge
+                            </span>
+                            <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                              Streaming…
+                            </span>
+                          </div>
+                          <div className="p-4 sm:p-5">
+                            <AiMessageRenderer content={streamingReply} />
+                          </div>
+                        </article>
+                      )}
                     </div>
                   )}
                   <div ref={threadEndRef} />
@@ -1043,11 +1321,188 @@ export default function CompanionPage() {
               )}
             </div>
 
-            {/* Composer + Quick Mood / Runtime / Era Pills */}
+            {/* Composer + Watchlist Tonight + Taste Blend + Mood / Runtime / Era Pills */}
             <form
               onSubmit={handleSubmitChatForm}
               className="space-y-3 border-t border-white/10 pt-4"
             >
+              {/* Upgrades 2 & 3: Mode Switches (Watchlist Tonight + Multi-User Taste Blend + Subs Only) */}
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !watchlistOnly;
+                    setWatchlistOnly(next);
+                    if (next) {
+                      setSelectedBlendClubId("");
+                      setSelectedBlendFriends([]);
+                      setShowBlendBar(false);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-bold transition ${
+                    watchlistOnly
+                      ? "border-amber-400 bg-amber-400 text-slate-950"
+                      : "border-white/10 bg-[#080b12] text-slate-300 hover:border-amber-400/45 hover:text-amber-200"
+                  }`}
+                >
+                  <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+                  Pick From My Watchlist ({watchlistIds.size})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showBlendBar;
+                    setShowBlendBar(next);
+                    if (next) setWatchlistOnly(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-bold transition ${
+                    showBlendBar || selectedBlendClubId || selectedBlendFriends.length > 0
+                      ? "border-violet-400/60 bg-violet-500/20 text-violet-100"
+                      : "border-white/10 bg-[#080b12] text-slate-300 hover:border-violet-400/45 hover:text-violet-200"
+                  }`}
+                >
+                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                  Taste Blend{" "}
+                  {selectedBlendClubId
+                    ? "(Club Active)"
+                    : selectedBlendFriends.length > 0
+                      ? `(+${selectedBlendFriends.length})`
+                      : "Friends / Club"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOnlyOnMySubscriptions((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold transition ${
+                    onlyOnMySubscriptions
+                      ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                      : "border-white/10 bg-[#080b12] text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  <Tv className="h-3.5 w-3.5" aria-hidden="true" />
+                  On My Subs Only
+                </button>
+              </div>
+
+              {/* Upgrade 2: Multi-User Taste Blend Picker Bar */}
+              {showBlendBar && (
+                <div className="space-y-2.5 rounded-2xl border border-violet-400/30 bg-violet-950/15 p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold text-violet-100">
+                      Blend Upstash Taste Vectors with friends or a Film Club (auto-excludes anyone&apos;s watched titles):
+                    </p>
+                    {(selectedBlendClubId || selectedBlendFriends.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedBlendClubId("");
+                          setSelectedBlendFriends([]);
+                        }}
+                        className="text-[11px] font-semibold text-rose-300 hover:underline"
+                      >
+                        Clear Blend
+                      </button>
+                    )}
+                  </div>
+
+                  {blendCandidates && blendCandidates.clubs.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Clubs:
+                      </span>
+                      {blendCandidates.clubs.map((c) => {
+                        const active = selectedBlendClubId === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setSelectedBlendClubId(active ? "" : c.id)}
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                              active
+                                ? "border-violet-400 bg-violet-400 text-slate-950"
+                                : "border-white/10 bg-[#080b12] text-slate-300 hover:border-violet-400/45"
+                            }`}
+                          >
+                            {c.name} ({c.memberCount})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {blendCandidates && blendCandidates.friends.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Following:
+                      </span>
+                      {blendCandidates.friends.map((f) => {
+                        const active = selectedBlendFriends.includes(f.username);
+                        return (
+                          <button
+                            key={f.userId}
+                            type="button"
+                            onClick={() =>
+                              setSelectedBlendFriends((prev) =>
+                                active
+                                  ? prev.filter((u) => u !== f.username)
+                                  : prev.length < 5
+                                    ? [...prev, f.username]
+                                    : prev,
+                              )
+                            }
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                              active
+                                ? "border-amber-400 bg-amber-400 text-slate-950"
+                                : "border-white/10 bg-[#080b12] text-slate-300 hover:border-amber-400/45"
+                            }`}
+                          >
+                            {f.displayName} (@{f.username})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={customFriendInput}
+                      onChange={(e) => setCustomFriendInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const clean = customFriendInput.replace(/^@/, "").trim().toLowerCase();
+                          if (clean && !selectedBlendFriends.includes(clean) && selectedBlendFriends.length < 5) {
+                            setSelectedBlendFriends((prev) => [...prev, clean]);
+                          }
+                          setCustomFriendInput("");
+                        }
+                      }}
+                      placeholder="Add any CineBridge @username and press Enter…"
+                      className="min-w-[200px] flex-1 rounded-xl border border-white/15 bg-[#080b12] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none"
+                    />
+                    {selectedBlendFriends.map((uname) => (
+                      <span
+                        key={uname}
+                        className="inline-flex items-center gap-1 rounded-full border border-violet-400/40 bg-violet-500/20 px-2.5 py-1 text-[11px] font-bold text-violet-100"
+                      >
+                        @{uname}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedBlendFriends((prev) => prev.filter((u) => u !== uname))
+                          }
+                          aria-label={`Remove @${uname}`}
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Quick Mood Pills */}
               <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {MOOD_CHIPS.map((m) => {
@@ -1147,7 +1602,22 @@ export default function CompanionPage() {
       )}
 
       {/* ================================================================
-          TAB 2: AI SHELF CURATOR WITH 1-CLICK "CREATE THIS COLLECTION"
+          TAB 2: MOVIE ALCHEMY VECTOR MIXER (Movie A + Movie B - Vibe C)
+         ================================================================ */}
+      {tab === "alchemy" && (
+        <MovieAlchemyPanel
+          aiEnabled={Boolean(consent?.aiEnabled)}
+          countryCode={country}
+          watchlistIds={watchlistIds}
+          onAddToWatchlist={handleAddToWatchlist}
+          onMoreLikeThis={handleMoreLikeThis}
+          onFeedback={handleRecommendationFeedback}
+          onCompleted={refreshQuotaAndThreads}
+        />
+      )}
+
+      {/* ================================================================
+          TAB 3: AI SHELF CURATOR WITH 1-CLICK "CREATE THIS COLLECTION"
          ================================================================ */}
       {tab === "collection" && (
         <section className="space-y-5 rounded-3xl border border-white/10 bg-[#0d111b] p-5 sm:p-6">
@@ -1295,44 +1765,151 @@ export default function CompanionPage() {
       )}
 
       {/* ================================================================
-          TAB 3: PRIVACY-FIRST TICKET OCR ASSISTANT
+          TAB 4: PHOTO VISION & PRIVACY-FIRST TICKET OCR ASSISTANT
          ================================================================ */}
       {tab === "ocr" && (
         <section className="space-y-5 rounded-3xl border border-white/10 bg-[#0d111b] p-5 sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-300">
-                <Ticket className="h-3.5 w-3.5" aria-hidden="true" />
-                PII-Redacted Cinema Ticket Parser
+                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                GPT-4o Vision Ticket Scanner &amp; PII-Redacted Parser
               </div>
-              <h2 className="mt-0.5 text-xl font-extrabold text-white">Ticket OCR Assistant</h2>
+              <h2 className="mt-0.5 text-xl font-extrabold text-white">
+                Cinema Ticket Vision OCR
+              </h2>
               <p className="mt-1 text-xs text-slate-400">
-                Paste any booking SMS or email confirmation. Emails, phones, cards &amp; QR codes
-                are automatically scrubbed before extraction.
+                Snap or upload a real photo of your cinema ticket — or paste a booking SMS. Emails,
+                phones, cards &amp; QR codes are strictly excluded before logging to your Cinema
+                Diary.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setTicketText(SAMPLE_TICKET_TEXT)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-[#080b12] px-3.5 py-2 text-xs font-bold text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200"
-            >
-              <Wand2 className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-              Load Sample Ticket
-            </button>
+
+            <div className="inline-flex shrink-0 rounded-xl border border-white/10 bg-[#080b12] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setOcrMode("photo")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold transition ${
+                  ocrMode === "photo"
+                    ? "bg-amber-400 text-slate-950"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                Scan Photo
+              </button>
+              <button
+                type="button"
+                onClick={() => setOcrMode("text")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold transition ${
+                  ocrMode === "text"
+                    ? "bg-amber-400 text-slate-950"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                Paste Text
+              </button>
+            </div>
           </div>
 
-          <form onSubmit={(e) => void handleTicketOcr(e)} className="space-y-3">
-            <textarea
-              rows={5}
-              value={ticketText}
-              onChange={(e) => setTicketText(e.target.value)}
-              placeholder="Paste cinema ticket confirmation, SMS, or OCR text here..."
-              className="w-full rounded-2xl border border-white/15 bg-[#080b12] p-4 font-mono text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
-              required
-            />
+          <form onSubmit={(e) => void handleTicketOcr(e)} className="space-y-4">
+            {ocrMode === "photo" ? (
+              <div className="space-y-3">
+                <input
+                  ref={ticketFileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => void handleTicketPhotoSelect(e.target.files?.[0] ?? null)}
+                />
+
+                {ticketImageDataUrl ? (
+                  <div className="flex flex-col gap-4 rounded-2xl border border-teal-400/35 bg-[#080b12] p-4 sm:flex-row sm:items-center">
+                    <img
+                      src={ticketImageDataUrl}
+                      alt="Uploaded cinema ticket preview"
+                      decoding="async"
+                      className="max-h-52 w-full rounded-xl border border-white/10 object-contain sm:w-52"
+                    />
+                    <div className="flex-1 space-y-2">
+                      <p className="text-xs font-extrabold text-white">
+                        Ready to scan: {ticketImageName ?? "Ticket Photo"}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Compressed locally for fast upload. GPT-4o Vision extracts film, cinema,
+                        format, hall, seat, date, and price without saving personal PII.
+                      </p>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => ticketFileInputRef.current?.click()}
+                          className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-400/50"
+                        >
+                          Choose Different Photo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTicketImageDataUrl(null);
+                            setTicketImageName(null);
+                          }}
+                          className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => ticketFileInputRef.current?.click()}
+                    className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-white/15 bg-[#080b12] px-6 py-10 text-center transition hover:border-amber-400/50 hover:bg-[#0b101b]"
+                  >
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-teal-400/35 bg-teal-500/15 text-teal-300">
+                      <ImagePlus className="h-6 w-6" aria-hidden="true" />
+                    </span>
+                    <p className="text-sm font-extrabold text-white">
+                      Upload or Snap a Photo of Your Movie Ticket
+                    </p>
+                    <p className="max-w-md text-xs text-slate-400">
+                      Works with paper ticket stubs and mobile e-ticket screenshots (JPEG, PNG,
+                      WebP).
+                    </p>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setTicketText(SAMPLE_TICKET_TEXT)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#080b12] px-3 py-1.5 text-xs font-bold text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200"
+                  >
+                    <Wand2 className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                    Load Sample Ticket
+                  </button>
+                </div>
+                <textarea
+                  rows={5}
+                  value={ticketText}
+                  onChange={(e) => setTicketText(e.target.value)}
+                  placeholder="Paste cinema ticket confirmation, SMS, or OCR text here..."
+                  className="w-full rounded-2xl border border-white/15 bg-[#080b12] p-4 font-mono text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                />
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={busy || !consent?.aiEnabled}
+              disabled={
+                busy ||
+                !consent?.aiEnabled ||
+                (ocrMode === "photo" ? !ticketImageDataUrl : !ticketText.trim())
+              }
               className="inline-flex items-center gap-2 rounded-2xl bg-amber-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300 disabled:opacity-50"
             >
               {busy ? (
@@ -1340,7 +1917,13 @@ export default function CompanionPage() {
               ) : (
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               )}
-              {busy ? "Redacting & Extracting..." : "Redact PII & Extract Visit Draft"}
+              {busy
+                ? ocrMode === "photo"
+                  ? "Scanning Ticket with Vision AI…"
+                  : "Redacting & Extracting…"
+                : ocrMode === "photo"
+                  ? "Scan Photo & Extract Visit Draft"
+                  : "Redact PII & Extract Visit Draft"}
             </button>
           </form>
 

@@ -96,6 +96,16 @@ async function main() {
             ? await autoSync.runFreshnessSync()
             : await autoSync.runDeepExpansionSync();
         pino.info(summary, `Scheduled ${mode} catalog sync finished`);
+        if (mode === "freshness") {
+          pino.info(
+            {
+              newlyEmbedded: summary.vectorsIndexed,
+              episodesSynced: summary.scheduleEpisodesSynced,
+              refreshedAt: new Date().toISOString(),
+            },
+            "Weekly Personal Drops radar refreshed with latest releases & Upstash Vectors",
+          );
+        }
       } catch (err) {
         pino.error({ err, mode }, `Scheduled ${mode} catalog sync failed`);
       } finally {

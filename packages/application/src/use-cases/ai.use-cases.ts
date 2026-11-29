@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { inject, injectable } from "inversify";
+import { inject, injectable, optional } from "inversify";
 import {
   assertAdminMfaPolicy,
   assertAIEnabled,
   assertHasRole,
   canUsePrivateDiaryContext,
+  cosineSimilarity,
   filterGroundedCandidates,
   filterSpoilerSafeReviews,
   NotFoundError,
@@ -19,19 +20,27 @@ import {
   type AIQuotaStatus,
   type AIRecapQuiz,
   type AIReviewSummary,
+  type AIStreamProgressEvent,
   type AITicketOcrSuggestion,
   type AuthenticatedPrincipal,
+  type BlendCandidatesList,
+  type BlendMemberSummary,
   type GroundedRecommendation,
+  type GroupMemberMatch,
+  type MovieAlchemyResult,
   type RecommendationFeedback,
   type RecommendationOutcomeStats,
   type StoredRecommendationRecord,
   type TitleDetail,
   type TitleSummary,
   type UserTasteDna,
+  type WeeklyDropItem,
+  type WeeklyPersonalDrops,
 } from "@cinebridge/domain";
 import { TYPES } from "../tokens.js";
 import type { AIConfig, AIProvider, AIRepository, VectorStoreProvider } from "../ports/ai.js";
-import type { CatalogRepository } from "../ports/catalog.js";
+import type { CacheService, CatalogRepository } from "../ports/catalog.js";
+import type { CommunityRepository } from "../ports/community.js";
 import type { DiaryRepository } from "../ports/diary.js";
 import type { DiscoveryRepository } from "../ports/discovery.js";
 import type { PersonalLibraryRepository } from "../ports/library.js";
@@ -94,6 +103,78 @@ function blendRocchioVector(
     out[i] = (out[i] ?? 0) / norm;
   }
   return out;
+}
+
+function normalizeVector(vec: number[]): number[] {
+  let normSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    const v = vec[i] ?? 0;
+    normSq += v * v;
+  }
+  const norm = Math.sqrt(normSq);
+  if (norm <= 1e-8) return vec;
+  return vec.map((v) => v / norm);
+}
+
+function computeTasteVectorFromAnchors(
+  positiveVecs: number[][],
+  negativeVecs: number[][],
+): number[] | null {
+  const first = positiveVecs[0] ?? negativeVecs[0];
+  if (!first || first.length === 0) return null;
+  const dim = first.length;
+  const acc = new Array<number>(dim).fill(0);
+
+  if (positiveVecs.length > 0) {
+    const scale = 1 / positiveVecs.length;
+    for (const vec of positiveVecs) {
+      if (vec.length !== dim) continue;
+      for (let i = 0; i < dim; i++) acc[i] = (acc[i] ?? 0) + (vec[i] ?? 0) * scale;
+    }
+  }
+  if (negativeVecs.length > 0) {
+    const scale = 0.35 / negativeVecs.length;
+    for (const vec of negativeVecs) {
+      if (vec.length !== dim) continue;
+      for (let i = 0; i < dim; i++) acc[i] = (acc[i] ?? 0) - (vec[i] ?? 0) * scale;
+    }
+  }
+  return normalizeVector(acc);
+}
+
+function extractCreditGraphHints(prompt: string): {
+  personNames: string[];
+  castFromTitles: string[];
+} {
+  const personNames: string[] = [];
+  const castFromTitles: string[] = [];
+
+  // e.g. "directed by Denis Villeneuve", "by Christopher Nolan", "starring Cillian Murphy", "with Zendaya"
+  const personPatterns = [
+    /\b(?:directed by|director|films? by|movies? by|starring|featuring|actor|actress|cast with|with)\s+([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+){0,2})/g,
+  ];
+  for (const re of personPatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(prompt)) !== null) {
+      const candidate = m[1]?.trim();
+      if (candidate && candidate.length >= 3 && !/^(The|And|For|That|This|With|From)$/i.test(candidate)) {
+        personNames.push(candidate);
+      }
+    }
+  }
+
+  // e.g. "cast from Dune", "actors from Interstellar", "cinematographer of Arrival"
+  const castFromRe = /\b(?:cast|actors?|stars?|director|team|creators?)\s+(?:from|of|in)\s+["']?([A-Za-z0-9: '&-]{2,45})["']?/gi;
+  let cm: RegExpExecArray | null;
+  while ((cm = castFromRe.exec(prompt)) !== null) {
+    const t = cm[1]?.trim().replace(/[?.!,]+$/, "");
+    if (t && t.length >= 2) castFromTitles.push(t);
+  }
+
+  return {
+    personNames: [...new Set(personNames)].slice(0, 3),
+    castFromTitles: [...new Set(castFromTitles)].slice(0, 2),
+  };
 }
 
 function classifyIntent(
@@ -168,6 +249,8 @@ export class AIMovieCompanionUseCase {
     @inject(TYPES.AIConfig) private readonly aiConfig: AIConfig,
     @inject(TYPES.AuthConfig) private readonly authConfig: AuthConfig,
     @inject(TYPES.Clock) private readonly clock: Clock,
+    @optional() @inject(TYPES.CommunityRepository) private readonly communityRepo?: CommunityRepository,
+    @optional() @inject(TYPES.CacheService) private readonly cache?: CacheService,
   ) {}
 
   // ========================================================
@@ -677,6 +760,8 @@ export class AIMovieCompanionUseCase {
     excludeTitleIds?: Set<string>;
     positiveAnchorIds?: string[];
     negativeAnchorIds?: string[];
+    extraCandidateIds?: string[];
+    overrideQueryVector?: number[] | null;
     isSurprisePrompt?: boolean;
     onTasteVectorApplied?: () => void;
     limit: number;
@@ -685,37 +770,41 @@ export class AIMovieCompanionUseCase {
     const exclude = params.excludeTitleIds ?? new Set<string>();
     const fetchWindow = Math.min(48, Math.max(params.limit * 2, 20));
 
-    // 1. Semantic retrieval from Upstash Vector with Rocchio Taste-Vector Blending
+    // 1. Semantic retrieval from Upstash Vector with Rocchio Taste-Vector Blending or Custom Vector
     const vectorScores = new Map<string, number>();
     try {
-      const queryEmb = await this.aiProvider.generateEmbedding(params.queryText);
-      let effectiveVector = queryEmb.vector;
+      let effectiveVector: number[] | null = params.overrideQueryVector ?? null;
 
-      const posIds = (params.positiveAnchorIds ?? []).slice(0, 8);
-      const negIds = (params.negativeAnchorIds ?? []).slice(0, 6);
+      if (!effectiveVector) {
+        const queryEmb = await this.aiProvider.generateEmbedding(params.queryText);
+        effectiveVector = queryEmb.vector;
 
-      if (this.vectorStore.fetchVectors && (posIds.length > 0 || negIds.length > 0)) {
-        try {
-          const fetched = await this.vectorStore.fetchVectors(
-            [...posIds, ...negIds],
-            this.aiConfig.vectorNamespace,
-          );
-          const posVecs = posIds
-            .map((id) => fetched.get(id))
-            .filter((v): v is number[] => Array.isArray(v) && v.length === queryEmb.vector.length);
-          const negVecs = negIds
-            .map((id) => fetched.get(id))
-            .filter((v): v is number[] => Array.isArray(v) && v.length === queryEmb.vector.length);
+        const posIds = (params.positiveAnchorIds ?? []).slice(0, 8);
+        const negIds = (params.negativeAnchorIds ?? []).slice(0, 6);
 
-          if (posVecs.length > 0 || negVecs.length > 0) {
-            const weights = params.isSurprisePrompt
-              ? { alpha: 0.45, beta: 0.6, gamma: 0.28 }
-              : { alpha: 0.72, beta: 0.38, gamma: 0.22 };
-            effectiveVector = blendRocchioVector(queryEmb.vector, posVecs, negVecs, weights);
-            params.onTasteVectorApplied?.();
+        if (this.vectorStore.fetchVectors && (posIds.length > 0 || negIds.length > 0)) {
+          try {
+            const fetched = await this.vectorStore.fetchVectors(
+              [...posIds, ...negIds],
+              this.aiConfig.vectorNamespace,
+            );
+            const posVecs = posIds
+              .map((id) => fetched.get(id))
+              .filter((v): v is number[] => Array.isArray(v) && v.length === queryEmb.vector.length);
+            const negVecs = negIds
+              .map((id) => fetched.get(id))
+              .filter((v): v is number[] => Array.isArray(v) && v.length === queryEmb.vector.length);
+
+            if (posVecs.length > 0 || negVecs.length > 0) {
+              const weights = params.isSurprisePrompt
+                ? { alpha: 0.45, beta: 0.6, gamma: 0.28 }
+                : { alpha: 0.72, beta: 0.38, gamma: 0.22 };
+              effectiveVector = blendRocchioVector(queryEmb.vector, posVecs, negVecs, weights);
+              params.onTasteVectorApplied?.();
+            }
+          } catch {
+            // Non-fatal: fall back to raw prompt embedding if fetch fails
           }
-        } catch {
-          // Non-fatal: fall back to raw prompt embedding if fetch fails
         }
       }
 
@@ -757,7 +846,11 @@ export class AIMovieCompanionUseCase {
 
     // 4. Fallback pool of popular canonical catalog titles if query was purely mood/descriptive
     const fallbackPool =
-      lexicalMatches.items.length + vectorScores.size + tasteGenreMatches.length < 6
+      lexicalMatches.items.length +
+        vectorScores.size +
+        tasteGenreMatches.length +
+        (params.extraCandidateIds?.length ?? 0) <
+      6
         ? (
             await this.catalogRepo.searchTitles({
               yearFrom,
@@ -770,6 +863,7 @@ export class AIMovieCompanionUseCase {
         : [];
 
     const candidateIds = new Set<string>([
+      ...(params.extraCandidateIds ?? []),
       ...vectorScores.keys(),
       ...lexicalMatches.items.map((t) => t.id),
       ...tasteGenreMatches.map((t) => t.id),
@@ -812,7 +906,112 @@ export class AIMovieCompanionUseCase {
   }
 
   // ========================================================
-  // 1-3: Conversational Discovery, Identification & Group Recs
+  // Credit Graph Traversal Helper (Actors, Directors, Cast of X)
+  // ========================================================
+
+  private async traverseCreditGraphForPrompt(prompt: string): Promise<{
+    candidateTitleIds: string[];
+    contextSummary: string | null;
+  }> {
+    if (!this.catalogRepo.searchPeople || !this.catalogRepo.getPersonDetailById) {
+      return { candidateTitleIds: [], contextSummary: null };
+    }
+    const hints = extractCreditGraphHints(prompt);
+    if (hints.personNames.length === 0 && hints.castFromTitles.length === 0) {
+      return { candidateTitleIds: [], contextSummary: null };
+    }
+
+    const titleIds = new Set<string>();
+    const notes: string[] = [];
+
+    // 1. Direct actor/director mentions
+    for (const name of hints.personNames) {
+      const peoplePage = await this.catalogRepo.searchPeople({ q: name, limit: 2 });
+      const topPerson = peoplePage.items[0];
+      if (!topPerson) continue;
+      const detail = await this.catalogRepo.getPersonDetailById(topPerson.id);
+      if (!detail) continue;
+      const matchedTitles: string[] = [];
+      for (const cr of detail.filmography.slice(0, 8)) {
+        titleIds.add(cr.title.id);
+        matchedTitles.push(cr.title.canonicalTitle);
+      }
+      if (matchedTitles.length > 0) {
+        notes.push(`${detail.canonicalName} (${detail.knownForDepartment ?? "Talent"}): ${matchedTitles.slice(0, 5).join(", ")}`);
+      }
+    }
+
+    // 2. "Cast / director from <Film>" graph hop: Title -> Credits -> Person Filmographies
+    for (const refTitle of hints.castFromTitles) {
+      const search = await this.catalogRepo.searchTitles({ q: refTitle, limit: 1 });
+      const seed = search.items[0];
+      if (!seed) continue;
+      const detail = await this.catalogRepo.getTitleDetailById(seed.id);
+      if (!detail) continue;
+      const keyPeople = detail.credits
+        .filter((c) => c.department === "Directing" || c.department === "Acting")
+        .slice(0, 4);
+      for (const credit of keyPeople) {
+        const pDetail = await this.catalogRepo.getPersonDetailById(credit.person.id);
+        if (!pDetail) continue;
+        for (const cr of pDetail.filmography.slice(0, 5)) {
+          if (cr.title.id !== seed.id) {
+            titleIds.add(cr.title.id);
+          }
+        }
+      }
+      if (keyPeople.length > 0) {
+        notes.push(
+          `Key talent from "${detail.canonicalTitle}": ${keyPeople
+            .map((k) => `${k.person.canonicalName} (${k.roleName})`)
+            .join(", ")}`,
+        );
+      }
+    }
+
+    return {
+      candidateTitleIds: [...titleIds].slice(0, 14),
+      contextSummary: notes.length > 0 ? notes.join(" | ") : null,
+    };
+  }
+
+  // ========================================================
+  // Upgrade 2: Multi-User Blend Candidates & Helper
+  // ========================================================
+
+  async getBlendCandidates(principal: AuthenticatedPrincipal): Promise<BlendCandidatesList> {
+    const [followingIds, visibleClubs] = await Promise.all([
+      this.socialRepo.listFollowingIds(principal.userId),
+      this.communityRepo ? this.communityRepo.listVisibleClubs(principal.userId, 20) : Promise.resolve([]),
+    ]);
+
+    const friends: BlendCandidatesList["friends"] = [];
+    for (const fid of followingIds.slice(0, 20)) {
+      const acc = await this.userRepo.findAccountById(fid);
+      if (acc) {
+        friends.push({
+          userId: acc.user.id,
+          username: acc.profile.username,
+          displayName: acc.profile.displayName,
+        });
+      }
+    }
+
+    const clubs = visibleClubs
+      .filter((c) => c.viewerRole !== null || c.memberCount > 1)
+      .slice(0, 12)
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        memberCount: c.memberCount,
+        focusGenres: c.focusGenres,
+      }));
+
+    return { friends, clubs };
+  }
+
+  // ========================================================
+  // 1-3: Conversational Discovery, Identification, Watchlist Tonight & Group Taste Blend
   // ========================================================
 
   async chat(
@@ -827,15 +1026,35 @@ export class AIMovieCompanionUseCase {
       era?: string;
       includePrivateDiary: boolean;
       excludeWatched?: boolean;
+      watchlistOnly?: boolean;
+      onlyOnMySubscriptions?: boolean;
       groupPreferences?: string[];
+      blendMemberUsernames?: string[];
+      blendClubId?: string;
       spoilerSafe?: boolean;
     },
+    onProgress?: (event: AIStreamProgressEvent) => void,
   ): Promise<AIChatResponse> {
+    const emit = (step: string, label: string, detail?: string) => {
+      try {
+        onProgress?.({ step, label, detail });
+      } catch {
+        // Ignore stream callback errors
+      }
+    };
+
     const { consent, dateKey } = await this.enforceConsentAndQuota(principal);
     const now = this.clock.now();
     const sanitizedPrompt = sanitizeUntrustedTextForPrompt(input.message, 1500);
-    const intent = classifyIntent(sanitizedPrompt, input.intentHint, input.groupPreferences);
+    const hasGroupBlendRequest = Boolean(
+      (input.blendMemberUsernames && input.blendMemberUsernames.length > 0) || input.blendClubId,
+    );
+    const intent: AIIntent = hasGroupBlendRequest
+      ? "GROUP_RECOMMENDATION"
+      : classifyIntent(sanitizedPrompt, input.intentHint, input.groupPreferences);
     const spoilerSafeApplied = input.spoilerSafe ?? consent.spoilerSafeMode;
+
+    emit("taste_dna", "Analyzing your Taste DNA & feedback loop…");
 
     // Load or create user-owned conversation (strict anti-IDOR ownership check)
     let conversation: AIConversation;
@@ -870,8 +1089,12 @@ export class AIMovieCompanionUseCase {
     );
 
     const asksForRewatch = /\brewatch\b|\bwatched\b|\bagain\b|\bfavorites?\b/i.test(sanitizedPrompt);
+    const watchlistOnlyApplied = Boolean(input.watchlistOnly);
     const excludeWatchedApplied =
-      intent !== "IDENTIFY_MOVIE" && (input.excludeWatched ?? true) && !asksForRewatch;
+      !watchlistOnlyApplied &&
+      intent !== "IDENTIFY_MOVIE" &&
+      (input.excludeWatched ?? true) &&
+      !asksForRewatch;
 
     const excludedTitleIds = new Set<string>();
     const positiveAnchorIds: string[] = [];
@@ -896,9 +1119,7 @@ export class AIMovieCompanionUseCase {
       }
     }
 
-    // Closed-loop feedback filtering & anchor updates:
-    // - Never re-recommend explicitly dismissed, already-seen, or repeatedly ignored (2+ times) titles
-    // - Add LIKED/ACCEPTED AI picks to positive taste anchors & DISMISSED picks to negative anchors
+    // Closed-loop feedback filtering & anchor updates
     const aiPicksUserLoved: string[] = [];
     const aiPicksUserDisliked: string[] = [];
     const dismissedTitleNames: string[] = [];
@@ -922,7 +1143,7 @@ export class AIMovieCompanionUseCase {
       if (!positiveAnchorIds.includes(tid)) positiveAnchorIds.push(tid);
     }
 
-    // Resolve names of past AI hits/misses/dismissals for LangGraph reasoning (bounded to small set)
+    // Resolve names of past AI hits/misses/dismissals for LangGraph reasoning
     const seenFeedbackNames = new Set<string>();
     for (const r of feedbackSignals.recs) {
       if (seenFeedbackNames.has(r.titleId)) continue;
@@ -958,6 +1179,178 @@ export class AIMovieCompanionUseCase {
       }
     }
 
+    // ========================================================
+    // Upgrade 2: Multi-User "Taste Blend" (Friends / Film Club)
+    // ========================================================
+    interface MemberBlendProfile {
+      userId: string;
+      username: string;
+      displayName: string;
+      posIds: string[];
+      negIds: string[];
+      topGenres: string[];
+      tasteVector: number[] | null;
+    }
+
+    const blendedProfiles: MemberBlendProfile[] = [];
+    let groupIntersectionVector: number[] | null = null;
+    let groupBlendSummary: string | null = null;
+
+    if (hasGroupBlendRequest) {
+      const targetMembers = new Map<string, { userId: string; username: string; displayName: string }>();
+
+      // Always include the requesting user
+      targetMembers.set(principal.userId, {
+        userId: principal.userId,
+        username: account?.profile.username ?? "you",
+        displayName: account?.profile.displayName ?? "You",
+      });
+
+      // Add club members if a Film Club was chosen
+      if (input.blendClubId && this.communityRepo?.listClubMembers) {
+        const clubMembers = await this.communityRepo.listClubMembers(input.blendClubId, 6);
+        for (const m of clubMembers) {
+          if (targetMembers.size >= 6) break;
+          targetMembers.set(m.userId, m);
+        }
+      }
+
+      // Add explicitly selected friend usernames
+      for (const rawName of input.blendMemberUsernames ?? []) {
+        if (targetMembers.size >= 6) break;
+        const uname = rawName.replace(/^@/, "").trim().toLowerCase();
+        if (!uname) continue;
+        const friendAcc = await this.userRepo.findAccountByUsername(uname);
+        if (friendAcc) {
+          targetMembers.set(friendAcc.user.id, {
+            userId: friendAcc.user.id,
+            username: friendAcc.profile.username,
+            displayName: friendAcc.profile.displayName,
+          });
+        }
+      }
+
+      if (targetMembers.size > 1) {
+        emit(
+          "group_blend",
+          `Intersecting Taste Vectors for ${targetMembers.size} members…`,
+          [...targetMembers.values()].map((m) => m.displayName).join(" + "),
+        );
+
+        const allAnchorIds = new Set<string>();
+        for (const member of targetMembers.values()) {
+          const isSelf = member.userId === principal.userId;
+          const mEntries = isSelf
+            ? watchEntries
+            : await this.libraryRepo.listAllWatchEntriesForUser(member.userId);
+          const mFeedback = isSelf
+            ? feedbackSignals
+            : await this.loadFeedbackLoopSignals(member.userId);
+
+          const mPos: string[] = [];
+          const mNeg: string[] = [];
+          const mGenreCount = new Map<string, number>();
+
+          for (const e of mEntries) {
+            const loved = e.isFavorite || (typeof e.rating === "number" && e.rating >= 4.0);
+            const disliked = e.status === "DROPPED" || (typeof e.rating === "number" && e.rating <= 2.0);
+            if (loved) {
+              mPos.push(e.titleId);
+              for (const g of e.title?.genres ?? []) {
+                mGenreCount.set(g.name, (mGenreCount.get(g.name) ?? 0) + 2);
+              }
+            } else if (disliked) {
+              mNeg.push(e.titleId);
+            } else if (e.status === "WATCHED" || e.status === "REWATCH") {
+              for (const g of e.title?.genres ?? []) {
+                mGenreCount.set(g.name, (mGenreCount.get(g.name) ?? 0) + 1);
+              }
+            }
+
+            // Exclude any movie ANY group member has already watched or dropped!
+            if (
+              excludeWatchedApplied &&
+              (e.status === "WATCHED" || e.status === "REWATCH" || e.status === "DROPPED")
+            ) {
+              excludedTitleIds.add(e.titleId);
+            }
+          }
+
+          for (const tid of mFeedback.dismissedTitleIds) {
+            excludedTitleIds.add(tid);
+            mNeg.push(tid);
+          }
+          for (const tid of mFeedback.likedOrAcceptedTitleIds) {
+            if (!mPos.includes(tid)) mPos.push(tid);
+          }
+
+          for (const id of mPos.slice(0, 6)) allAnchorIds.add(id);
+          for (const id of mNeg.slice(0, 4)) allAnchorIds.add(id);
+
+          const mTopGenres = [...mGenreCount.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 3)
+            .map(([name]) => name);
+
+          blendedProfiles.push({
+            ...member,
+            posIds: mPos.slice(0, 6),
+            negIds: mNeg.slice(0, 4),
+            topGenres: mTopGenres,
+            tasteVector: null,
+          });
+        }
+
+        // Compute per-member Upstash Taste Vectors + Group Intersection Vector
+        if (this.vectorStore.fetchVectors && allAnchorIds.size > 0) {
+          try {
+            const fetched = await this.vectorStore.fetchVectors(
+              [...allAnchorIds],
+              this.aiConfig.vectorNamespace,
+            );
+            const memberVecs: number[][] = [];
+            for (const bp of blendedProfiles) {
+              const pVecs = bp.posIds
+                .map((id) => fetched.get(id))
+                .filter((v): v is number[] => Array.isArray(v) && v.length > 0);
+              const nVecs = bp.negIds
+                .map((id) => fetched.get(id))
+                .filter((v): v is number[] => Array.isArray(v) && v.length > 0);
+              const tv = computeTasteVectorFromAnchors(pVecs, nVecs);
+              bp.tasteVector = tv;
+              if (tv) memberVecs.push(tv);
+            }
+
+            if (memberVecs.length > 0) {
+              const promptEmb = await this.aiProvider.generateEmbedding(sanitizedPrompt);
+              const dim = promptEmb.vector.length;
+              const sum = new Array<number>(dim).fill(0);
+              for (const mv of memberVecs) {
+                if (mv.length !== dim) continue;
+                for (let i = 0; i < dim; i++) sum[i] = (sum[i] ?? 0) + (mv[i] ?? 0) / memberVecs.length;
+              }
+              const intersection = normalizeVector(sum);
+              groupIntersectionVector = blendRocchioVector(
+                promptEmb.vector,
+                [intersection],
+                [],
+                { alpha: 0.45, beta: 0.55, gamma: 0 },
+              );
+            }
+          } catch {
+            // Fall back cleanly to genre blend
+          }
+        }
+
+        groupBlendSummary = blendedProfiles
+          .map(
+            (bp) =>
+              `${bp.displayName} (@${bp.username}): loves ${bp.topGenres.join(", ") || "varied cinema"}`,
+          )
+          .join(" · ");
+      }
+    }
+
     const topGenreNames = tasteDna.topGenres.map((g) => g.name);
     const topGenreSlugs = tasteDna.topGenres.map((g) => g.slug);
     const avoidGenreNames = (tasteDna.avoidGenres ?? []).map((g) => g.name);
@@ -987,60 +1380,158 @@ export class AIMovieCompanionUseCase {
       }
     }
 
-    // Retrieve verified canonical candidates via hybrid Upstash Vector + lexical + taste-genre search
-    const tasteHint =
-      intent === "PERSONALIZED_RECOMMENDATION" || topGenreNames.length > 0
-        ? topGenreNames.slice(0, 3).join(" ")
-        : "";
-    const searchQuery = [
-      sanitizedPrompt,
-      input.mood ?? "",
-      ...(input.groupPreferences ?? []),
-      tasteHint,
-    ]
-      .filter(Boolean)
-      .join(" ");
-
-    const isSurprisePrompt =
-      /\bsurprise\b|\banything\b|\btonight\b|\bmy taste\b|\brecommend something\b/i.test(
-        sanitizedPrompt,
-      );
+    // ========================================================
+    // Candidate Retrieval: Watchlist Tonight vs Credit Graph + Hybrid Vector RAG
+    // ========================================================
+    let retrieved: Array<{ detail: TitleDetail; vectorScore: number }> = [];
     let tasteVectorApplied = false;
+    let creditGraphApplied = false;
+    let creditGraphContext: string | null = null;
 
-    const retrieved = await this.retrieveGroundedCandidates({
-      queryText: searchQuery,
-      era: input.era,
-      maxRuntimeMinutes: input.maxRuntimeMinutes,
-      preferredGenreSlugs: intent === "IDENTIFY_MOVIE" ? undefined : topGenreSlugs,
-      excludeTitleIds: excludedTitleIds,
-      positiveAnchorIds: intent === "IDENTIFY_MOVIE" ? [] : positiveAnchorIds,
-      negativeAnchorIds: intent === "IDENTIFY_MOVIE" ? [] : negativeAnchorIds,
-      isSurprisePrompt,
-      onTasteVectorApplied: () => {
-        tasteVectorApplied = true;
-      },
-      limit: 18,
-    });
+    if (watchlistOnlyApplied) {
+      const savedWatchlist = watchEntries.filter((e) => e.status === "WATCH_LATER");
+      emit(
+        "watchlist_scope",
+        `Scanning ${savedWatchlist.length} saved Watchlist titles for tonight…`,
+      );
+
+      const { yearFrom, yearTo } = parseEraRange(input.era);
+      const wlDetails: TitleDetail[] = [];
+      for (const entry of savedWatchlist.slice(0, 45)) {
+        const d = await this.catalogRepo.getTitleDetailById(entry.titleId);
+        if (!d || d.isTombstoned) continue;
+        if (input.maxRuntimeMinutes && d.runtimeMinutes && d.runtimeMinutes > input.maxRuntimeMinutes) {
+          continue;
+        }
+        if (yearFrom && d.releaseYear && d.releaseYear < yearFrom) continue;
+        if (yearTo && d.releaseYear && d.releaseYear > yearTo) continue;
+        wlDetails.push(d);
+      }
+
+      // Rank saved Watchlist titles semantically against the user's mood prompt via Upstash Vector
+      const scoreById = new Map<string, number>();
+      if (wlDetails.length > 0 && this.vectorStore.fetchVectors) {
+        try {
+          const [promptEmb, wlVecs] = await Promise.all([
+            this.aiProvider.generateEmbedding(
+              [sanitizedPrompt, input.mood ?? ""].filter(Boolean).join(" "),
+            ),
+            this.vectorStore.fetchVectors(
+              wlDetails.map((d) => d.id),
+              this.aiConfig.vectorNamespace,
+            ),
+          ]);
+          for (const d of wlDetails) {
+            const v = wlVecs.get(d.id);
+            if (v && v.length === promptEmb.vector.length) {
+              scoreById.set(d.id, Math.max(0, cosineSimilarity(promptEmb.vector, v)));
+            }
+          }
+        } catch {
+          // Graceful fallback to popularity/genre fit
+        }
+      }
+
+      retrieved = wlDetails
+        .map((detail) => ({
+          detail,
+          vectorScore: scoreById.get(detail.id) ?? 0.55,
+        }))
+        .sort((a, b) => b.vectorScore - a.vectorScore)
+        .slice(0, 18);
+    } else {
+      // Upgrade 4B: Cast & Director Credit Graph Traversal
+      const creditGraph = await this.traverseCreditGraphForPrompt(sanitizedPrompt);
+      if (creditGraph.candidateTitleIds.length > 0) {
+        creditGraphApplied = true;
+        creditGraphContext = creditGraph.contextSummary;
+        emit(
+          "credit_graph",
+          `Traversed cast & director graph (${creditGraph.candidateTitleIds.length} linked titles)…`,
+        );
+      }
+
+      const tasteHint =
+        intent === "PERSONALIZED_RECOMMENDATION" || topGenreNames.length > 0
+          ? topGenreNames.slice(0, 3).join(" ")
+          : "";
+      const searchQuery = [
+        sanitizedPrompt,
+        input.mood ?? "",
+        ...(input.groupPreferences ?? []),
+        tasteHint,
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      const isSurprisePrompt =
+        /\bsurprise\b|\banything\b|\btonight\b|\bmy taste\b|\brecommend something\b/i.test(
+          sanitizedPrompt,
+        );
+
+      emit(
+        "vector_rag",
+        groupIntersectionVector
+          ? "Querying Upstash Vector with Group Taste Intersection…"
+          : "Blending Upstash Taste Vector & searching catalog…",
+        excludedTitleIds.size > 0
+          ? `Filtering out ${excludedTitleIds.size} watched & dismissed titles`
+          : undefined,
+      );
+
+      retrieved = await this.retrieveGroundedCandidates({
+        queryText: searchQuery,
+        era: input.era,
+        maxRuntimeMinutes: input.maxRuntimeMinutes,
+        preferredGenreSlugs: intent === "IDENTIFY_MOVIE" ? undefined : topGenreSlugs,
+        excludeTitleIds: excludedTitleIds,
+        positiveAnchorIds: intent === "IDENTIFY_MOVIE" ? [] : positiveAnchorIds,
+        negativeAnchorIds: intent === "IDENTIFY_MOVIE" ? [] : negativeAnchorIds,
+        extraCandidateIds: creditGraph.candidateTitleIds,
+        overrideQueryVector: groupIntersectionVector,
+        isSurprisePrompt,
+        onTasteVectorApplied: () => {
+          tasteVectorApplied = true;
+        },
+        limit: 18,
+      });
+    }
 
     const detailById = new Map<string, TitleDetail>();
     const subscriptionMatchById = new Map<string, boolean>();
     const rankingCandidates = [];
 
     for (const item of retrieved) {
-      detailById.set(item.detail.id, item.detail);
       const offers = await this.discoveryRepo.listAvailabilityOffers(item.detail.id, countryCode);
       const matchesSub = offers.some(
         (o) =>
           o.offerType === "SUBSCRIPTION" &&
           userSubs.has(o.service.providerKey.toLowerCase()),
       );
+      if (input.onlyOnMySubscriptions && userSubs.size > 0 && !matchesSub) {
+        continue;
+      }
+
+      detailById.set(item.detail.id, item.detail);
       subscriptionMatchById.set(item.detail.id, matchesSub);
+
+      const directors = item.detail.credits
+        .filter((c) => c.department === "Directing" || /director/i.test(c.roleName))
+        .slice(0, 2)
+        .map((c) => c.person.canonicalName);
+      const topCast = item.detail.credits
+        .filter((c) => c.department === "Acting")
+        .slice(0, 4)
+        .map((c) => c.person.canonicalName);
+
       rankingCandidates.push({
         titleId: item.detail.id,
         canonicalTitle: item.detail.canonicalTitle,
         releaseYear: item.detail.releaseYear,
         type: item.detail.type,
         genres: item.detail.genres.map((g) => g.name),
+        directors,
+        topCast,
         synopsis: item.detail.overview
           ? sanitizeUntrustedTextForPrompt(item.detail.overview, 320)
           : null,
@@ -1053,6 +1544,11 @@ export class AIMovieCompanionUseCase {
       role: m.role,
       content: m.content,
     }));
+
+    emit(
+      "langgraph_rank",
+      `LangGraph Concierge ranking ${rankingCandidates.length} grounded titles…`,
+    );
 
     // Invoke LangGraph + OpenAI AIProvider to rank & explain verified candidates
     const aiResult = await this.aiProvider.rankAndExplain({
@@ -1071,6 +1567,9 @@ export class AIMovieCompanionUseCase {
       aiPicksUserLoved,
       aiPicksUserDisliked,
       dismissedTitles: dismissedTitleNames,
+      groupBlendSummary,
+      creditGraphContext,
+      watchlistOnly: watchlistOnlyApplied,
       watchedCount: tasteDna.watchedCount,
       excludeWatched: excludeWatchedApplied,
       conversationHistory: recentHistory,
@@ -1080,6 +1579,22 @@ export class AIMovieCompanionUseCase {
     // STRICT CANONICAL GROUNDING GATE: drop any titleId not in our verified catalog set
     const verifiedIds = new Set(detailById.keys());
     const { grounded } = filterGroundedCandidates(aiResult.rankedCandidates, verifiedIds);
+
+    // Compute per-member Compatibility % when Taste Blend is active!
+    const candidateVectorsById = new Map<string, number[]>();
+    if (blendedProfiles.length > 1 && grounded.length > 0 && this.vectorStore.fetchVectors) {
+      try {
+        const fetchedCandVecs = await this.vectorStore.fetchVectors(
+          grounded.map((g) => g.titleId),
+          this.aiConfig.vectorNamespace,
+        );
+        for (const [k, v] of fetchedCandVecs.entries()) {
+          candidateVectorsById.set(k, v);
+        }
+      } catch {
+        // Fallback to genre overlap
+      }
+    }
 
     const savedRecs =
       grounded.length > 0
@@ -1098,6 +1613,31 @@ export class AIMovieCompanionUseCase {
 
     const recommendations: GroundedRecommendation[] = grounded.map((g, idx) => {
       const detail = detailById.get(g.titleId)!;
+      const candGenresLower = new Set(detail.genres.map((gen) => gen.name.toLowerCase()));
+      const candVec = candidateVectorsById.get(detail.id);
+
+      let groupCompatibility: GroupMemberMatch[] | undefined;
+      if (blendedProfiles.length > 1) {
+        groupCompatibility = blendedProfiles.map((bp) => {
+          let rawSim = 0.55;
+          if (candVec && bp.tasteVector && candVec.length === bp.tasteVector.length) {
+            rawSim = Math.max(0, cosineSimilarity(candVec, bp.tasteVector));
+          }
+          const genreHits = bp.topGenres.filter((gn) => candGenresLower.has(gn.toLowerCase())).length;
+          const genreBonus = Math.min(0.18, genreHits * 0.07);
+          const pct = Math.max(
+            62,
+            Math.min(98, Math.round((0.52 + rawSim * 0.42 + genreBonus) * 100)),
+          );
+          return {
+            userId: bp.userId,
+            username: bp.username,
+            displayName: bp.displayName,
+            matchPct: pct,
+          };
+        });
+      }
+
       return {
         id: savedRecs[idx]?.id ?? g.titleId,
         userId: principal.userId,
@@ -1114,6 +1654,7 @@ export class AIMovieCompanionUseCase {
         tradeoffs: g.tradeoffs,
         feedback: "NONE",
         feedbackReason: null,
+        ...(groupCompatibility ? { groupCompatibility } : {}),
         matchesUserSubscription: subscriptionMatchById.get(detail.id) ?? false,
         isGrounded: true,
         createdAt: now,
@@ -1143,6 +1684,16 @@ export class AIMovieCompanionUseCase {
       ),
     ]);
 
+    const blendedMembers: BlendMemberSummary[] | undefined =
+      blendedProfiles.length > 1
+        ? blendedProfiles.map((bp) => ({
+            userId: bp.userId,
+            username: bp.username,
+            displayName: bp.displayName,
+            topGenres: bp.topGenres,
+          }))
+        : undefined;
+
     return {
       conversationId: conversation.id,
       intent,
@@ -1153,8 +1704,13 @@ export class AIMovieCompanionUseCase {
       usedPrivateDiaryContext,
       spoilerSafeApplied,
       excludeWatchedApplied,
+      watchlistOnlyApplied,
+      ...(blendedMembers ? { blendedMembers } : {}),
       pipelineTrace: [
         `rag:${this.vectorStore.providerId}`,
+        ...(watchlistOnlyApplied ? ["watchlist_scoped"] : []),
+        ...(blendedProfiles.length > 1 ? ["group_taste_blended"] : []),
+        ...(creditGraphApplied ? ["credit_graph_traversed"] : []),
         ...(tasteVectorApplied ? ["taste_vector_blended"] : []),
         ...(aiResult.pipelineTrace ?? []),
       ],
@@ -1163,6 +1719,560 @@ export class AIMovieCompanionUseCase {
       tokensUsed: totalTokens,
       estimatedCostMicros: aiResult.estimatedCostMicros,
     };
+  }
+
+  // ========================================================
+  // Upgrade 3: "Pick From My Watchlist Tonight" Dedicated Endpoint
+  // ========================================================
+
+  async recommendFromWatchlistTonight(
+    principal: AuthenticatedPrincipal,
+    input: {
+      moodPrompt: string;
+      maxRuntimeMinutes?: number;
+      era?: string;
+      onlyOnMySubscriptions?: boolean;
+      countryCode?: string;
+    },
+  ): Promise<AIChatResponse> {
+    return this.chat(principal, {
+      message: input.moodPrompt,
+      intentHint: "PERSONALIZED_RECOMMENDATION",
+      countryCode: input.countryCode,
+      maxRuntimeMinutes: input.maxRuntimeMinutes,
+      era: input.era,
+      includePrivateDiary: false,
+      excludeWatched: false,
+      watchlistOnly: true,
+      onlyOnMySubscriptions: input.onlyOnMySubscriptions ?? false,
+    });
+  }
+
+  // ========================================================
+  // Upgrade 4: "Movie Alchemy" Vector Mixer (Movie A + Movie B − Vibe/Movie C)
+  // ========================================================
+
+  async mixMovieAlchemy(
+    principal: AuthenticatedPrincipal,
+    input: {
+      includeTitleIds: string[];
+      subtractTitleIds?: string[];
+      subtractVibe?: string;
+      extraNote?: string;
+      maxRuntimeMinutes?: number;
+      era?: string;
+      excludeWatched?: boolean;
+      countryCode?: string;
+    },
+  ): Promise<MovieAlchemyResult> {
+    const { dateKey } = await this.enforceConsentAndQuota(principal);
+    const now = this.clock.now();
+
+    const includeDetails: TitleDetail[] = [];
+    for (const id of input.includeTitleIds.slice(0, 3)) {
+      const d = await this.catalogRepo.getTitleDetailById(id);
+      if (d) includeDetails.push(d);
+    }
+    if (includeDetails.length === 0) {
+      throw new NotFoundError("Title", input.includeTitleIds[0] ?? "unknown");
+    }
+
+    const subtractDetails: TitleDetail[] = [];
+    for (const id of (input.subtractTitleIds ?? []).slice(0, 2)) {
+      const d = await this.catalogRepo.getTitleDetailById(id);
+      if (d) subtractDetails.push(d);
+    }
+
+    const cleanVibe = input.subtractVibe ? sanitizeUntrustedTextForPrompt(input.subtractVibe, 160) : null;
+    const cleanNote = input.extraNote ? sanitizeUntrustedTextForPrompt(input.extraNote, 300) : null;
+
+    const formulaParts = [includeDetails.map((d) => d.canonicalTitle).join(" + ")];
+    if (subtractDetails.length > 0) {
+      formulaParts.push(`− ${subtractDetails.map((d) => d.canonicalTitle).join(" − ")}`);
+    }
+    if (cleanVibe) {
+      formulaParts.push(`− "${cleanVibe}"`);
+    }
+    const formulaLabel = formulaParts.join(" ");
+
+    const [account, tasteDna, watchEntries, feedbackSignals] = await Promise.all([
+      this.userRepo.findAccountById(principal.userId),
+      this.getTasteProfile(principal),
+      this.libraryRepo.listAllWatchEntriesForUser(principal.userId),
+      this.loadFeedbackLoopSignals(principal.userId),
+    ]);
+
+    const countryCode = (input.countryCode ?? account?.preference.countryCode ?? "GE").toUpperCase();
+    const userSubs = new Set(
+      (account?.preference.selectedStreamingServices ?? []).map((s) => s.toLowerCase()),
+    );
+
+    const excludedIds = new Set<string>([
+      ...includeDetails.map((d) => d.id),
+      ...subtractDetails.map((d) => d.id),
+      ...feedbackSignals.dismissedTitleIds,
+    ]);
+    if (input.excludeWatched ?? true) {
+      for (const e of watchEntries) {
+        if (e.status === "WATCHED" || e.status === "REWATCH" || e.status === "DROPPED") {
+          excludedIds.add(e.titleId);
+        }
+      }
+      for (const tid of feedbackSignals.alreadySeenTitleIds) {
+        excludedIds.add(tid);
+      }
+    }
+
+    // Algebraic Upstash Vector Arithmetic: mean(include) - 0.55*mean(subtract) - 0.40*vibe + 0.25*note
+    let alchemyVector: number[] | null = null;
+    let vectorMathApplied = false;
+
+    try {
+      const fetched = this.vectorStore.fetchVectors
+        ? await this.vectorStore.fetchVectors(
+            [...includeDetails.map((d) => d.id), ...subtractDetails.map((d) => d.id)],
+            this.aiConfig.vectorNamespace,
+          )
+        : new Map<string, number[]>();
+
+      const incVecs = includeDetails
+        .map((d) => fetched.get(d.id))
+        .filter((v): v is number[] => Array.isArray(v) && v.length > 0);
+      const subVecs = subtractDetails
+        .map((d) => fetched.get(d.id))
+        .filter((v): v is number[] => Array.isArray(v) && v.length > 0);
+
+      if (incVecs.length > 0) {
+        const dim = incVecs[0]!.length;
+        const out = new Array<number>(dim).fill(0);
+
+        for (const v of incVecs) {
+          if (v.length !== dim) continue;
+          for (let i = 0; i < dim; i++) out[i] = (out[i] ?? 0) + (v[i] ?? 0) / incVecs.length;
+        }
+        for (const v of subVecs) {
+          if (v.length !== dim) continue;
+          for (let i = 0; i < dim; i++) out[i] = (out[i] ?? 0) - ((v[i] ?? 0) * 0.55) / subVecs.length;
+        }
+        if (cleanVibe) {
+          const vibeEmb = await this.aiProvider.generateEmbedding(cleanVibe);
+          if (vibeEmb.vector.length === dim) {
+            for (let i = 0; i < dim; i++) out[i] = (out[i] ?? 0) - (vibeEmb.vector[i] ?? 0) * 0.4;
+          }
+        }
+        if (cleanNote) {
+          const noteEmb = await this.aiProvider.generateEmbedding(cleanNote);
+          if (noteEmb.vector.length === dim) {
+            for (let i = 0; i < dim; i++) out[i] = (out[i] ?? 0) + (noteEmb.vector[i] ?? 0) * 0.25;
+          }
+        }
+
+        alchemyVector = normalizeVector(out);
+        vectorMathApplied = true;
+      }
+    } catch {
+      // Fallback to semantic text query
+    }
+
+    // Also pull shared cast/director filmographies from seed titles (Credit Graph bonus!)
+    const creditLinkedIds: string[] = [];
+    if (this.catalogRepo.getPersonDetailById) {
+      const seedPeople = includeDetails
+        .flatMap((d) =>
+          d.credits
+            .filter((c) => c.department === "Directing" || c.department === "Acting")
+            .slice(0, 2),
+        )
+        .slice(0, 4);
+      for (const c of seedPeople) {
+        const p = await this.catalogRepo.getPersonDetailById(c.person.id);
+        if (!p) continue;
+        for (const cr of p.filmography.slice(0, 4)) {
+          if (!excludedIds.has(cr.title.id)) creditLinkedIds.push(cr.title.id);
+        }
+      }
+    }
+
+    const seedGenres = [...new Set(includeDetails.flatMap((d) => d.genres.map((g) => g.slug)))];
+    const queryText = [
+      `Films combining ${includeDetails.map((d) => d.canonicalTitle).join(" and ")}`,
+      cleanNote ?? "",
+      seedGenres.slice(0, 3).join(" "),
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const retrieved = await this.retrieveGroundedCandidates({
+      queryText,
+      era: input.era,
+      maxRuntimeMinutes: input.maxRuntimeMinutes,
+      preferredGenreSlugs: seedGenres,
+      excludeTitleIds: excludedIds,
+      extraCandidateIds: creditLinkedIds,
+      overrideQueryVector: alchemyVector,
+      limit: 16,
+    });
+
+    const detailById = new Map<string, TitleDetail>();
+    const subscriptionMatchById = new Map<string, boolean>();
+    const candidates = [];
+
+    for (const item of retrieved) {
+      detailById.set(item.detail.id, item.detail);
+      const offers = await this.discoveryRepo.listAvailabilityOffers(item.detail.id, countryCode);
+      const matchesSub = offers.some(
+        (o) =>
+          o.offerType === "SUBSCRIPTION" &&
+          userSubs.has(o.service.providerKey.toLowerCase()),
+      );
+      subscriptionMatchById.set(item.detail.id, matchesSub);
+      candidates.push({
+        titleId: item.detail.id,
+        canonicalTitle: item.detail.canonicalTitle,
+        releaseYear: item.detail.releaseYear,
+        type: item.detail.type,
+        genres: item.detail.genres.map((g) => g.name),
+        directors: item.detail.credits
+          .filter((c) => c.department === "Directing")
+          .slice(0, 2)
+          .map((c) => c.person.canonicalName),
+        topCast: item.detail.credits
+          .filter((c) => c.department === "Acting")
+          .slice(0, 4)
+          .map((c) => c.person.canonicalName),
+        synopsis: item.detail.overview ? sanitizeUntrustedTextForPrompt(item.detail.overview, 280) : null,
+        matchesUserSubscription: matchesSub,
+        vectorScore: item.vectorScore,
+      });
+    }
+
+    const aiPrompt = `Movie Alchemy request: Mix the DNA of ${includeDetails
+      .map((d) => `"${d.canonicalTitle}"`)
+      .join(" + ")}${
+      subtractDetails.length > 0
+        ? `, subtracting the tone of ${subtractDetails.map((d) => `"${d.canonicalTitle}"`).join(" & ")}`
+        : ""
+    }${cleanVibe ? `, WITHOUT "${cleanVibe}"` : ""}${cleanNote ? `. Extra constraint: ${cleanNote}` : ""}. Explain specifically which DNA element each pick takes from each seed film.`;
+
+    const aiResult = await this.aiProvider.rankAndExplain({
+      intent: "DISCOVERY",
+      sanitizedUserPrompt: aiPrompt,
+      era: input.era ?? null,
+      spoilerSafe: true,
+      userTasteSummary: `Top genres: ${tasteDna.topGenres.map((g) => g.name).join(", ") || "varied"}`,
+      privateDiarySummary: null,
+      topGenres: tasteDna.topGenres.map((g) => g.name),
+      avoidGenres: (tasteDna.avoidGenres ?? []).map((g) => g.name),
+      candidates,
+    });
+
+    const { grounded } = filterGroundedCandidates(aiResult.rankedCandidates, new Set(detailById.keys()));
+    const savedRecs =
+      grounded.length > 0
+        ? await this.aiRepo.saveRecommendations(
+            grounded.map((g) => ({
+              userId: principal.userId,
+              conversationId: null,
+              titleId: g.titleId,
+              score: g.score,
+              explanation: g.explanation,
+              tradeoffs: g.tradeoffs,
+            })),
+            now,
+          )
+        : [];
+
+    const recommendations: GroundedRecommendation[] = grounded.map((g, idx) => {
+      const d = detailById.get(g.titleId)!;
+      return {
+        id: savedRecs[idx]?.id ?? g.titleId,
+        userId: principal.userId,
+        conversationId: null,
+        titleId: d.id,
+        canonicalTitle: d.canonicalTitle,
+        releaseYear: d.releaseYear,
+        type: d.type,
+        posterUrl: d.posterUrl,
+        runtimeMinutes: d.runtimeMinutes ?? null,
+        genres: d.genres.map((gen) => gen.name),
+        score: g.score,
+        explanation: g.explanation,
+        tradeoffs: g.tradeoffs,
+        feedback: "NONE",
+        feedbackReason: null,
+        matchesUserSubscription: subscriptionMatchById.get(d.id) ?? false,
+        isGrounded: true,
+        createdAt: now,
+      };
+    });
+
+    await this.aiRepo.incrementDailyUsage(
+      principal.userId,
+      dateKey,
+      {
+        requests: 1,
+        tokens: aiResult.promptTokens + aiResult.completionTokens,
+        costMicros: aiResult.estimatedCostMicros,
+      },
+      now,
+    );
+
+    return {
+      formulaLabel,
+      includeTitles: includeDetails.map((d) => ({
+        id: d.id,
+        canonicalTitle: d.canonicalTitle,
+        releaseYear: d.releaseYear,
+        posterUrl: d.posterUrl,
+      })),
+      subtractTitles: subtractDetails.map((d) => ({
+        id: d.id,
+        canonicalTitle: d.canonicalTitle,
+        releaseYear: d.releaseYear,
+        posterUrl: d.posterUrl,
+      })),
+      subtractVibe: cleanVibe,
+      assistantMessage: aiResult.assistantMessage,
+      recommendations,
+      pipelineTrace: [
+        `rag:${this.vectorStore.providerId}`,
+        ...(vectorMathApplied ? ["alchemy_vector_math"] : []),
+        ...(creditLinkedIds.length > 0 ? ["credit_graph_traversed"] : []),
+        ...(aiResult.pipelineTrace ?? []),
+      ],
+    };
+  }
+
+  // ========================================================
+  // Upgrade 5B: Proactive "Top 3 New Drops Made For You" Weekly Briefing
+  // ========================================================
+
+  async getWeeklyPersonalDrops(principal: AuthenticatedPrincipal): Promise<WeeklyPersonalDrops> {
+    const now = this.clock.now();
+    const cacheKey = `ai:weekly-drops:${principal.userId}:${getUtcDateKey(now)}`;
+    if (this.cache) {
+      const cached = await this.cache.get<WeeklyPersonalDrops>(cacheKey);
+      if (cached?.value && cached.value.items.length > 0) {
+        return cached.value;
+      }
+    }
+
+    const [tasteDna, watchEntries, feedbackSignals] = await Promise.all([
+      this.getTasteProfile(principal),
+      this.libraryRepo.listAllWatchEntriesForUser(principal.userId),
+      this.loadFeedbackLoopSignals(principal.userId),
+    ]);
+
+    const excluded = new Set<string>([
+      ...feedbackSignals.dismissedTitleIds,
+      ...feedbackSignals.alreadySeenTitleIds,
+    ]);
+    const positiveAnchorIds: string[] = [];
+    const negativeAnchorIds: string[] = [...feedbackSignals.dismissedTitleIds];
+
+    for (const e of watchEntries) {
+      if (e.status === "WATCHED" || e.status === "REWATCH" || e.status === "DROPPED") {
+        excluded.add(e.titleId);
+      }
+      if (e.isFavorite || (typeof e.rating === "number" && e.rating >= 4.0)) {
+        positiveAnchorIds.push(e.titleId);
+      } else if (e.status === "DROPPED" || (typeof e.rating === "number" && e.rating <= 2.0)) {
+        negativeAnchorIds.push(e.titleId);
+      }
+    }
+    for (const tid of feedbackSignals.likedOrAcceptedTitleIds) {
+      if (!positiveAnchorIds.includes(tid)) positiveAnchorIds.push(tid);
+    }
+
+    // Gather fresh releases (newest in catalog) + upcoming calendar releases & episodes
+    const currentYear = now.getUTCFullYear();
+    const [newestCatalog, calendarFeed] = await Promise.all([
+      this.catalogRepo.searchTitles({
+        yearFrom: currentYear - 1,
+        sort: "newest",
+        limit: 36,
+      }),
+      this.catalogRepo.getCalendarFeed
+        ? this.catalogRepo.getCalendarFeed({
+            year: currentYear,
+            month: now.getUTCMonth() + 1,
+            now,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    interface DropCandidate {
+      titleId: string;
+      canonicalTitle: string;
+      type: "MOVIE" | "SERIES";
+      releaseDate: string | null;
+      releaseYear: number | null;
+      runtimeMinutes: number | null;
+      posterUrl: string | null;
+      genres: string[];
+      popularityScore: number;
+      badge: WeeklyDropItem["badge"];
+      episodeLabel?: string | null;
+    }
+
+    const candidateMap = new Map<string, DropCandidate>();
+
+    // Upcoming episodes first (fresh weekly drops)
+    for (const ep of (calendarFeed?.episodes ?? []).slice(0, 12)) {
+      if (excluded.has(ep.series.id) || candidateMap.has(ep.series.id)) continue;
+      candidateMap.set(ep.series.id, {
+        titleId: ep.series.id,
+        canonicalTitle: ep.series.canonicalTitle,
+        type: "SERIES",
+        releaseDate: ep.episode.airDate ? ep.episode.airDate.toISOString().slice(0, 10) : null,
+        releaseYear: ep.episode.airDate ? ep.episode.airDate.getUTCFullYear() : currentYear,
+        runtimeMinutes: ep.episode.runtimeMinutes ?? null,
+        posterUrl: ep.series.posterUrl,
+        genres: [],
+        popularityScore: 65,
+        badge: "EPISODE_DROP",
+        episodeLabel: `S${ep.seasonNumber}E${ep.episode.episodeNumber}${ep.episode.name ? ` · ${ep.episode.name}` : ""}`,
+      });
+    }
+
+    // Upcoming releases from calendar
+    for (const rel of (calendarFeed?.upcomingReleases ?? []).slice(0, 16)) {
+      if (excluded.has(rel.id) || candidateMap.has(rel.id)) continue;
+      candidateMap.set(rel.id, {
+        titleId: rel.id,
+        canonicalTitle: rel.canonicalTitle,
+        type: rel.type,
+        releaseDate: rel.releaseDate,
+        releaseYear: rel.releaseYear,
+        runtimeMinutes: rel.runtimeMinutes,
+        posterUrl: rel.posterUrl,
+        genres: rel.genres,
+        popularityScore: rel.popularityScore,
+        badge: "UPCOMING_DROP",
+      });
+    }
+
+    // Recently added / new releases in catalog
+    for (const item of newestCatalog.items) {
+      if (excluded.has(item.id) || candidateMap.has(item.id)) continue;
+      candidateMap.set(item.id, {
+        titleId: item.id,
+        canonicalTitle: item.canonicalTitle,
+        type: item.type,
+        releaseDate: item.releaseDate ? item.releaseDate.toISOString().slice(0, 10) : null,
+        releaseYear: item.releaseYear,
+        runtimeMinutes: item.runtimeMinutes,
+        posterUrl: item.posterUrl,
+        genres: item.genres.map((g) => g.name),
+        popularityScore: item.popularityScore,
+        badge:
+          item.releaseDate && item.releaseDate.getTime() > now.getTime()
+            ? "UPCOMING_DROP"
+            : "NEW_RELEASE",
+      });
+    }
+
+    const allCandidates = [...candidateMap.values()].slice(0, 32);
+
+    // Score against User's Upstash Taste Vector + Signature Genres (zero OpenAI calls!)
+    let tasteVectorUsed = false;
+    let userTasteVec: number[] | null = null;
+    const candVecs = new Map<string, number[]>();
+
+    if (
+      this.vectorStore.fetchVectors &&
+      allCandidates.length > 0 &&
+      (positiveAnchorIds.length > 0 || negativeAnchorIds.length > 0)
+    ) {
+      try {
+        const anchorIds = [...positiveAnchorIds.slice(0, 6), ...negativeAnchorIds.slice(0, 4)];
+        const [anchorMap, dropMap] = await Promise.all([
+          this.vectorStore.fetchVectors(anchorIds, this.aiConfig.vectorNamespace),
+          this.vectorStore.fetchVectors(
+            allCandidates.map((c) => c.titleId),
+            this.aiConfig.vectorNamespace,
+          ),
+        ]);
+        const posVecs = positiveAnchorIds
+          .slice(0, 6)
+          .map((id) => anchorMap.get(id))
+          .filter((v): v is number[] => Array.isArray(v) && v.length > 0);
+        const negVecs = negativeAnchorIds
+          .slice(0, 4)
+          .map((id) => anchorMap.get(id))
+          .filter((v): v is number[] => Array.isArray(v) && v.length > 0);
+        userTasteVec = computeTasteVectorFromAnchors(posVecs, negVecs);
+        if (userTasteVec) {
+          tasteVectorUsed = true;
+          for (const [k, v] of dropMap.entries()) candVecs.set(k, v);
+        }
+      } catch {
+        // Fallback cleanly to genre scoring
+      }
+    }
+
+    const topGenreNames = tasteDna.topGenres.map((g) => g.name);
+    const topGenresLower = new Set(topGenreNames.map((g) => g.toLowerCase()));
+    const avoidGenresLower = new Set((tasteDna.avoidGenres ?? []).map((g) => g.name.toLowerCase()));
+    const leadAnchor = tasteDna.lovedAnchors[0]?.title;
+
+    const scored = allCandidates
+      .map((c) => {
+        const vec = candVecs.get(c.titleId);
+        const sim =
+          userTasteVec && vec && vec.length === userTasteVec.length
+            ? Math.max(0, cosineSimilarity(userTasteVec, vec))
+            : 0.45;
+        const matchedGenres = c.genres.filter((g) => topGenresLower.has(g.toLowerCase()));
+        const avoidedHits = c.genres.filter((g) => avoidGenresLower.has(g.toLowerCase())).length;
+        const popBoost = Math.min(0.12, (c.popularityScore / 200) * 0.12);
+        const totalScore =
+          sim * 0.65 + Math.min(0.28, matchedGenres.length * 0.12) - avoidedHits * 0.15 + popBoost;
+        const matchPct = Math.max(64, Math.min(98, Math.round((0.52 + totalScore * 0.48) * 100)));
+
+        const whyForYou =
+          matchedGenres.length > 0
+            ? `Matches your ${matchedGenres.slice(0, 2).join(" & ")} taste${leadAnchor ? ` (echoing ${leadAnchor})` : ""}.`
+            : tasteVectorUsed && leadAnchor
+              ? `Strong Taste Vector match with films you loved like ${leadAnchor}.`
+              : c.badge === "EPISODE_DROP"
+                ? `Fresh upcoming episode drop (${c.episodeLabel ?? "New Episode"}).`
+                : `Trending new release picked for your CineBridge radar.`;
+
+        return {
+          totalScore,
+          item: {
+            titleId: c.titleId,
+            canonicalTitle: c.canonicalTitle,
+            type: c.type,
+            releaseDate: c.releaseDate,
+            releaseYear: c.releaseYear,
+            runtimeMinutes: c.runtimeMinutes,
+            posterUrl: c.posterUrl,
+            genres: c.genres.slice(0, 3),
+            matchPct,
+            badge: c.badge,
+            episodeLabel: c.episodeLabel ?? null,
+            whyForYou,
+          } satisfies WeeklyDropItem,
+        };
+      })
+      .sort((a, b) => b.totalScore - a.totalScore)
+      .slice(0, 3)
+      .map((s) => s.item);
+
+    const payload: WeeklyPersonalDrops = {
+      generatedAt: now.toISOString(),
+      tasteVectorUsed,
+      topGenresUsed: topGenreNames.slice(0, 3),
+      items: scored,
+    };
+
+    if (this.cache && scored.length > 0) {
+      await this.cache.set(cacheKey, payload, 6 * 3600);
+    }
+
+    return payload;
   }
 
   // ========================================================
@@ -1245,24 +2355,55 @@ export class AIMovieCompanionUseCase {
   }
 
   // ========================================================
-  // 5. Cinema Diary OCR Assistant (Redacts PII BEFORE LLM)
+  // 5. Cinema Diary OCR Assistant (Text PII Redaction + GPT-4o Photo Vision OCR)
   // ========================================================
 
   async extractTicketDraft(
     principal: AuthenticatedPrincipal,
-    input: { rawTicketText: string; visitedDateHint?: string },
+    input: { rawTicketText?: string; imageDataUrl?: string; visitedDateHint?: string },
   ): Promise<AITicketOcrSuggestion> {
     const { dateKey } = await this.enforceConsentAndQuota(principal);
     const now = this.clock.now();
 
-    // MANDATORY PII REDACTION BEFORE EXTERNAL LLM CALL
-    const { redactedText, redactedFields } = redactTicketPii(input.rawTicketText);
-    const sanitized = sanitizeUntrustedTextForPrompt(redactedText, 1500);
+    let parsed: {
+      titleGuess: string | null;
+      cinemaName: string | null;
+      auditorium: string | null;
+      seat: string | null;
+      format: AITicketOcrSuggestion["format"];
+      visitedAt: string | null;
+      ticketPriceMinor: number | null;
+      currencyCode: string | null;
+      confidence: number;
+      promptTokens: number;
+      completionTokens: number;
+      estimatedCostMicros: number;
+    };
+    let redactedFields: string[] = [];
+    let sanitizedPreview = "";
 
-    const parsed = await this.aiProvider.parseRedactedTicketText({
-      redactedText: sanitized,
-      visitedDateHint: input.visitedDateHint ?? null,
-    });
+    if (input.imageDataUrl && this.aiProvider.parseTicketImage) {
+      const visionRes = await this.aiProvider.parseTicketImage({
+        imageDataUrl: input.imageDataUrl,
+        visitedDateHint: input.visitedDateHint ?? null,
+      });
+      parsed = visionRes;
+      redactedFields = ["vision_pii_excluded"];
+      sanitizedPreview =
+        visionRes.extractedSummary ??
+        "Extracted directly from cinema ticket photo (personal details excluded).";
+    } else {
+      // MANDATORY PII REDACTION BEFORE EXTERNAL LLM CALL
+      const { redactedText, redactedFields: fields } = redactTicketPii(input.rawTicketText ?? "");
+      const sanitized = sanitizeUntrustedTextForPrompt(redactedText, 1500);
+      redactedFields = fields;
+      sanitizedPreview = sanitized;
+
+      parsed = await this.aiProvider.parseRedactedTicketText({
+        redactedText: sanitized,
+        visitedDateHint: input.visitedDateHint ?? null,
+      });
+    }
 
     // Ground extracted title guess against canonical catalog
     let matchedCanonicalTitleId: string | null = null;
@@ -1301,7 +2442,7 @@ export class AIMovieCompanionUseCase {
       ticketPriceMinor: parsed.ticketPriceMinor,
       currencyCode: parsed.currencyCode,
       redactedFields,
-      sanitizedTextPreview: sanitized,
+      sanitizedTextPreview: sanitizedPreview,
       confidence: parsed.confidence,
       requiresUserConfirmation: true,
     };

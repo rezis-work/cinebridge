@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
+import { WeeklyDropsStrip } from "@/components/companion/weekly-drops-strip";
 import { PaginationBar } from "@/components/discover/pagination-bar";
 import { SpotlightHero } from "@/components/discover/spotlight-hero";
 import {
@@ -551,6 +552,20 @@ function DiscoverPageContent() {
           exploreLabel={t(locale, "discover.exploreTitle")}
           watchlistLabel={t(locale, "discover.watchlist")}
           inWatchlistLabel={t(locale, "discover.inWatchlist")}
+        />
+      )}
+
+      {/* Upgrade 5B: Weekly Personal New Drops Strip (signed-in landing) */}
+      {showSpotlight && account && (
+        <WeeklyDropsStrip
+          enabled={Boolean(account)}
+          watchlistIds={watchlistIds}
+          onAddToWatchlist={async (titleId) => {
+            if (!watchlistIds.has(titleId)) {
+              await handleToggleWatchlist(titleId);
+            }
+          }}
+          compact
         />
       )}
 

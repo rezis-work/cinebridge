@@ -81,6 +81,26 @@ export interface AIConversation {
   messages: AIMessage[];
 }
 
+export interface GroupMemberMatch {
+  userId: string;
+  username: string;
+  displayName: string;
+  matchPct: number;
+}
+
+export interface BlendMemberSummary {
+  userId: string;
+  username: string;
+  displayName: string;
+  topGenres: string[];
+}
+
+export interface AIStreamProgressEvent {
+  step: string;
+  label: string;
+  detail?: string;
+}
+
 export interface GroundedRecommendation {
   id: string;
   userId: string;
@@ -97,6 +117,7 @@ export interface GroundedRecommendation {
   tradeoffs: string | null;
   feedback?: RecommendationFeedback;
   feedbackReason?: string | null;
+  groupCompatibility?: GroupMemberMatch[];
   matchesUserSubscription: boolean;
   isGrounded: true;
   createdAt: Date;
@@ -145,11 +166,59 @@ export interface AIChatResponse {
   usedPrivateDiaryContext: boolean;
   spoilerSafeApplied: boolean;
   excludeWatchedApplied?: boolean;
+  watchlistOnlyApplied?: boolean;
+  blendedMembers?: BlendMemberSummary[];
   pipelineTrace?: string[];
   providerId: string;
   modelName: string;
   tokensUsed: number;
   estimatedCostMicros: number;
+}
+
+export interface BlendCandidatesList {
+  friends: Array<{
+    userId: string;
+    username: string;
+    displayName: string;
+  }>;
+  clubs: Array<{
+    id: string;
+    name: string;
+    memberCount: number;
+    focusGenres: string[];
+  }>;
+}
+
+export interface MovieAlchemyResult {
+  formulaLabel: string;
+  includeTitles: Array<{ id: string; canonicalTitle: string; releaseYear: number | null; posterUrl: string | null }>;
+  subtractTitles: Array<{ id: string; canonicalTitle: string; releaseYear: number | null; posterUrl: string | null }>;
+  subtractVibe: string | null;
+  assistantMessage: string;
+  recommendations: GroundedRecommendation[];
+  pipelineTrace: string[];
+}
+
+export interface WeeklyDropItem {
+  titleId: string;
+  canonicalTitle: string;
+  type: "MOVIE" | "SERIES";
+  releaseDate: string | null;
+  releaseYear: number | null;
+  runtimeMinutes: number | null;
+  posterUrl: string | null;
+  genres: string[];
+  matchPct: number;
+  badge: "NEW_RELEASE" | "UPCOMING_DROP" | "EPISODE_DROP";
+  episodeLabel?: string | null;
+  whyForYou: string;
+}
+
+export interface WeeklyPersonalDrops {
+  generatedAt: string;
+  tasteVectorUsed: boolean;
+  topGenresUsed: string[];
+  items: WeeklyDropItem[];
 }
 
 export interface AICollectionSuggestion {

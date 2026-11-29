@@ -4,9 +4,11 @@ import type { AIMovieCompanionUseCase } from "@cinebridge/application";
 import {
   AIChatRequestSchema,
   AICollectionSuggestRequestSchema,
+  AIMovieAlchemyRequestSchema,
   AIOcrTicketRequestSchema,
   AIRecapQuerySchema,
   AIReviewSummaryRequestSchema,
+  AIWatchlistTonightRequestSchema,
   UpdateAIConsentRequestSchema,
   UpdateRecommendationFeedbackRequestSchema,
 } from "@cinebridge/contracts";
@@ -81,6 +83,110 @@ export function createAIRouter(deps: AIRouterDeps): Router {
       const body = AIChatRequestSchema.parse(req.body);
       const reply = await deps.aiUseCase.chat(req.principal!, body);
       res.status(200).json(reply);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Upgrade 1: Live Streaming SSE Chat (Real-Time Pipeline Progress + Token Stream + Final Grounded Payload)
+  router.post("/v1/ai/chat/stream", deps.requireAuth, async (req, res) => {
+    let body;
+    try {
+      body = AIChatRequestSchema.parse(req.body);
+    } catch (err) {
+      res.status(400).json({
+        code: "VALIDATION_ERROR",
+        detail: err instanceof Error ? err.message : "Invalid chat request",
+      });
+      return;
+    }
+
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    let closed = false;
+    req.on("close", () => {
+      closed = true;
+    });
+
+    const writeEvent = (event: string, data: unknown) => {
+      if (closed) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const reply = await deps.aiUseCase.chat(req.principal!, body, (progress) => {
+        writeEvent("progress", progress);
+      });
+
+      writeEvent("progress", {
+        step: "streaming_reply",
+        label: "Writing curated picks…",
+      });
+
+      // Stream the editorial response in crisp word groups so the user sees immediate fluid output
+      const words = reply.assistantMessage.split(/(\s+)/);
+      const chunkSize = 4;
+      for (let i = 0; i < words.length; i += chunkSize) {
+        if (closed) break;
+        const delta = words.slice(i, i + chunkSize).join("");
+        if (delta) {
+          writeEvent("token", { delta });
+          await new Promise((r) => setTimeout(r, 16));
+        }
+      }
+
+      writeEvent("result", reply);
+      writeEvent("done", { ok: true });
+    } catch (err) {
+      writeEvent("error", {
+        message: err instanceof Error ? err.message : "AI request failed",
+      });
+    } finally {
+      if (!closed) res.end();
+    }
+  });
+
+  // Upgrade 2: Multi-User Taste Blend Candidates (Friends + Film Clubs)
+  router.get("/v1/ai/blend-candidates", deps.requireAuth, async (req, res, next) => {
+    try {
+      const candidates = await deps.aiUseCase.getBlendCandidates(req.principal!);
+      res.status(200).json(candidates);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Upgrade 3: "Pick From My Watchlist Tonight" Mode
+  router.post("/v1/ai/watchlist-tonight", deps.requireAuth, async (req, res, next) => {
+    try {
+      const body = AIWatchlistTonightRequestSchema.parse(req.body ?? {});
+      const reply = await deps.aiUseCase.recommendFromWatchlistTonight(req.principal!, body);
+      res.status(200).json(reply);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Upgrade 4: "Movie Alchemy" Vector Mixer (Movie A + Movie B - Vibe/Movie C)
+  router.post("/v1/ai/alchemy", deps.requireAuth, async (req, res, next) => {
+    try {
+      const body = AIMovieAlchemyRequestSchema.parse(req.body);
+      const result = await deps.aiUseCase.mixMovieAlchemy(req.principal!, body);
+      res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Upgrade 5B: Proactive "Top 3 New Drops Made For You" Weekly Briefing
+  router.get("/v1/ai/weekly-drops", deps.requireAuth, async (req, res, next) => {
+    try {
+      const drops = await deps.aiUseCase.getWeeklyPersonalDrops(req.principal!);
+      res.status(200).json(drops);
     } catch (err) {
       next(err);
     }

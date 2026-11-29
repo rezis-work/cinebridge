@@ -83,6 +83,7 @@ export function createExpressApp(
 
   // Higher JSON payload limit strictly for base64 image uploads; all other routes capped at 256kb
   app.use("/v1/cinema-visits/:id/media", express.json({ limit: "16mb" }));
+  app.use("/v1/ai/diary/ocr", express.json({ limit: "10mb" }));
   app.use(
     express.json({
       limit: "256kb",

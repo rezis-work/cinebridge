@@ -2,8 +2,19 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import { Clock, Dices, ExternalLink, Film, Play, RotateCcw, Sparkles } from "lucide-react";
-import { optimizePosterUrl } from "@/lib/api-client";
+import {
+  Clock,
+  Dices,
+  ExternalLink,
+  Film,
+  Loader2,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Tv,
+  Wand2,
+} from "lucide-react";
+import { apiRequest, ApiClientError, optimizePosterUrl } from "@/lib/api-client";
 import { formatDuration, getEntryRuntime, type WatchEntryDto } from "./types";
 
 interface TonightPickerProps {
@@ -28,6 +39,47 @@ export function TonightPicker({
   const [genreSlug, setGenreSlug] = useState<string>("");
   const [pickIndex, setPickIndex] = useState<number>(0);
 
+  // Upgrade 3: AI Watchlist Tonight Concierge inside /library
+  const [aiMood, setAiMood] = useState("");
+  const [aiSubsOnly, setAiSubsOnly] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiExplanationByTitleId, setAiExplanationByTitleId] = useState<Map<string, string>>(
+    new Map(),
+  );
+  const [aiRankedTitleIds, setAiRankedTitleIds] = useState<string[]>([]);
+
+  const handleAskAiTonight = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (aiBusy) return;
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      const res = await apiRequest<{
+        recommendations: Array<{ titleId: string; explanation: string }>;
+      }>("/v1/ai/watchlist-tonight", {
+        method: "POST",
+        body: JSON.stringify({
+          moodPrompt:
+            aiMood.trim() ||
+            `Pick the best film from my watchlist for tonight${maxMinutes ? ` under ${maxMinutes} minutes` : ""}`,
+          maxRuntimeMinutes: maxMinutes ?? undefined,
+          onlyOnMySubscriptions: aiSubsOnly,
+        }),
+      });
+      const ids = res.recommendations.map((r) => r.titleId);
+      const map = new Map<string, string>();
+      for (const r of res.recommendations) map.set(r.titleId, r.explanation);
+      setAiRankedTitleIds(ids);
+      setAiExplanationByTitleId(map);
+      setPickIndex(0);
+    } catch (err) {
+      setAiError(err instanceof ApiClientError ? err.message : "Could not rank watchlist with AI");
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const availableGenres = useMemo(() => {
     const map = new Map<string, { slug: string; name: string; count: number }>();
     for (const entry of watchlistEntries) {
@@ -41,7 +93,7 @@ export function TonightPicker({
   }, [watchlistEntries]);
 
   const candidates = useMemo(() => {
-    return watchlistEntries.filter((entry) => {
+    const filtered = watchlistEntries.filter((entry) => {
       const { minutes } = getEntryRuntime(entry);
       if (maxMinutes !== null && minutes > maxMinutes) return false;
       if (genreSlug && !(entry.title?.genres ?? []).some((g) => g.slug === genreSlug)) {
@@ -49,7 +101,16 @@ export function TonightPicker({
       }
       return true;
     });
-  }, [watchlistEntries, maxMinutes, genreSlug]);
+    if (aiRankedTitleIds.length > 0) {
+      const rankPos = new Map(aiRankedTitleIds.map((id, idx) => [id, idx]));
+      return [...filtered].sort((a, b) => {
+        const ra = rankPos.get(a.titleId) ?? 999;
+        const rb = rankPos.get(b.titleId) ?? 999;
+        return ra - rb;
+      });
+    }
+    return filtered;
+  }, [watchlistEntries, maxMinutes, genreSlug, aiRankedTitleIds]);
 
   const currentPick = candidates.length > 0 ? candidates[pickIndex % candidates.length] : null;
 
@@ -183,6 +244,53 @@ export function TonightPicker({
               </span>
             </div>
           )}
+
+          {/* Upgrade 3: AI Mood Matcher directly inside Watchlist Tonight */}
+          <form
+            onSubmit={(e) => void handleAskAiTonight(e)}
+            className="space-y-2 rounded-2xl border border-violet-400/25 bg-[#080b12]/90 p-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-violet-200">
+                <Wand2 className="h-3 w-3 text-amber-300" aria-hidden="true" />
+                AI Watchlist Concierge
+              </span>
+              <button
+                type="button"
+                onClick={() => setAiSubsOnly((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
+                  aiSubsOnly
+                    ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                    : "border-white/10 bg-white/[0.03] text-slate-400 hover:text-white"
+                }`}
+              >
+                <Tv className="h-2.5 w-2.5" aria-hidden="true" />
+                My Subs Only
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={aiMood}
+                onChange={(e) => setAiMood(e.target.value)}
+                placeholder='Describe tonight’s mood (e.g. "tired after work, witty, visually rich")…'
+                className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#111623] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={aiBusy}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300 disabled:opacity-50"
+              >
+                {aiBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                AI Pick
+              </button>
+            </div>
+            {aiError && <p className="text-[11px] text-rose-300">{aiError}</p>}
+          </form>
         </div>
 
         {/* Result Spotlight */}
@@ -222,7 +330,19 @@ export function TonightPicker({
                   <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-slate-300">
                     {currentPick.title?.type === "SERIES" ? "Series" : "Movie"}
                   </span>
+                  {aiExplanationByTitleId.has(currentPick.titleId) && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/40 bg-violet-500/15 px-2.5 py-0.5 text-violet-200">
+                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                      AI Top Match
+                    </span>
+                  )}
                 </div>
+
+                {aiExplanationByTitleId.get(currentPick.titleId) && (
+                  <p className="mt-2 rounded-xl border border-violet-400/20 bg-violet-500/[0.08] px-2.5 py-1.5 text-[11px] leading-relaxed text-violet-100">
+                    {aiExplanationByTitleId.get(currentPick.titleId)}
+                  </p>
+                )}
 
                 <Link
                   href={`/titles/${currentPick.titleId}`}

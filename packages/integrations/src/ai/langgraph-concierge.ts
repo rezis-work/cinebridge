@@ -94,6 +94,15 @@ export class LangGraphCinemaConcierge {
       if (inp.dismissedTitles && inp.dismissedTitles.length > 0) {
         lines.push(`Past AI picks user explicitly dismissed ("Not for me"): ${inp.dismissedTitles.join(", ")}.`);
       }
+      if (inp.groupBlendSummary) {
+        lines.push(`Multi-User Taste Blend Group Context: ${inp.groupBlendSummary}`);
+      }
+      if (inp.creditGraphContext) {
+        lines.push(`Cast & Director Credit Graph Matches: ${inp.creditGraphContext}`);
+      }
+      if (inp.watchlistOnly) {
+        lines.push("WATCHLIST TONIGHT MODE: Every candidate is ALREADY saved in the user's personal Watchlist. Help them decide which saved film fits their exact mood & time right now.");
+      }
       if (inp.privateDiarySummary) {
         lines.push(`Opt-in cinema diary context: ${inp.privateDiarySummary}.`);
       }

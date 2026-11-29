@@ -13,6 +13,7 @@ import {
   ThumbsDown,
   ThumbsUp,
   Tv,
+  Users,
 } from "lucide-react";
 import { optimizePosterUrl } from "@/lib/api-client";
 import type { GroundedRecDto, RecommendationFeedback } from "./types";
@@ -180,6 +181,30 @@ export function RecommendationCard({
           </div>
 
           <p className="mt-2 text-xs leading-relaxed text-slate-200">{rec.explanation}</p>
+
+          {rec.groupCompatibility && rec.groupCompatibility.length > 1 && (
+            <div className="mt-2.5 rounded-xl border border-violet-400/25 bg-violet-500/[0.08] p-2">
+              <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-violet-200">
+                <Users className="h-3 w-3" aria-hidden="true" />
+                Group Compatibility
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {rec.groupCompatibility.map((m) => (
+                  <span
+                    key={m.userId}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
+                      m.matchPct >= 85
+                        ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                        : "border-amber-400/35 bg-amber-500/15 text-amber-200"
+                    }`}
+                  >
+                    <span>{m.matchPct}%</span>
+                    <span className="font-medium text-slate-200">{m.displayName}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           {rec.tradeoffs && (
             <p className="mt-1.5 text-[11px] text-amber-200/80">

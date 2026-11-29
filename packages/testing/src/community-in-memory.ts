@@ -95,6 +95,25 @@ export class InMemoryCommunityRepository implements CommunityRepository {
     return out.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit);
   }
 
+  async listClubMembers(
+    clubId: string,
+    limit = 12,
+  ): Promise<Array<{ userId: string; username: string; displayName: string }>> {
+    const members = (this.clubMembers.get(clubId) ?? [])
+      .filter((m) => m.status === "ACTIVE")
+      .slice(0, limit);
+    const out: Array<{ userId: string; username: string; displayName: string }> = [];
+    for (const m of members) {
+      const acc = await this.userRepo.findAccountById(m.userId);
+      out.push({
+        userId: m.userId,
+        username: acc?.profile.username ?? m.username ?? "member",
+        displayName: acc?.profile.displayName ?? m.displayName ?? "Member",
+      });
+    }
+    return out;
+  }
+
   async getClubMember(clubId: string, userId: string): Promise<ClubMember | null> {
     return (this.clubMembers.get(clubId) ?? []).find((m) => m.userId === userId) ?? null;
   }
