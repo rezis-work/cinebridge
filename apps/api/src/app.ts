@@ -56,6 +56,9 @@ import { createDeveloperRouter } from "./routes/developer.router.js";
 import { createCommunityRouter } from "./routes/community.router.js";
 import { createSearchRouter } from "./routes/search.router.js";
 import { createMatchmakerRouter } from "./routes/matchmaker.router.js";
+import { createWrappedRouter } from "./routes/wrapped.router.js";
+import { createPredictionsRouter } from "./routes/predictions.router.js";
+import { createAlertsRouter } from "./routes/alerts.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -84,9 +87,10 @@ export function createExpressApp(
     );
   }
 
-  // Higher JSON payload limit strictly for base64 image uploads; all other routes capped at 256kb
+  // Higher JSON payload limit strictly for base64 image uploads & bulk imports; all other routes capped at 256kb
   app.use("/v1/cinema-visits/:id/media", express.json({ limit: "16mb" }));
   app.use("/v1/ai/diary/ocr", express.json({ limit: "10mb" }));
+  app.use("/v1/me/watch-history/smart-import", express.json({ limit: "2mb" }));
   app.use(
     express.json({
       limit: "256kb",
@@ -164,12 +168,18 @@ export function createExpressApp(
     }),
   );
 
+  const prismaClient = container.isBound(DB_TYPES.PrismaClient)
+    ? container.get<PrismaClient>(DB_TYPES.PrismaClient)
+    : undefined;
+
   app.use(
     createLibraryRouter({
       requireAuth,
       optionalAuth,
       personalLibraryUseCase: container.get<PersonalLibraryUseCase>(TYPES.PersonalLibraryUseCase),
       collectionUseCase: container.get<CollectionUseCase>(TYPES.CollectionUseCase),
+      prisma: prismaClient,
+      searchCatalogUseCase: container.get<SearchCatalogUseCase>(TYPES.SearchCatalogUseCase),
     }),
   );
 
@@ -187,6 +197,7 @@ export function createExpressApp(
       optionalAuth,
       socialUseCase: container.get<SocialUseCase>(TYPES.SocialUseCase),
       moderationUseCase: container.get<ModerationUseCase>(TYPES.ModerationUseCase),
+      prisma: prismaClient,
     }),
   );
 
@@ -242,12 +253,32 @@ export function createExpressApp(
   app.use(
     createMatchmakerRouter({
       optionalAuth,
-      prisma: container.isBound(DB_TYPES.PrismaClient)
-        ? container.get<PrismaClient>(DB_TYPES.PrismaClient)
-        : undefined,
+      prisma: prismaClient,
       vectorStore: container.isBound(TYPES.VectorStoreProvider)
         ? container.get<VectorStoreProvider>(TYPES.VectorStoreProvider)
         : undefined,
+    }),
+  );
+
+  app.use(
+    createWrappedRouter({
+      requireAuth,
+      prisma: prismaClient,
+    }),
+  );
+
+  app.use(
+    createPredictionsRouter({
+      requireAuth,
+      optionalAuth,
+      prisma: prismaClient,
+    }),
+  );
+
+  app.use(
+    createAlertsRouter({
+      requireAuth,
+      prisma: prismaClient,
     }),
   );
 

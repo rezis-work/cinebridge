@@ -1,5 +1,5 @@
-/* global self, caches */
-const CACHE_NAME = "cinebridge-pwa-v1";
+/* global self, caches, clients */
+const CACHE_NAME = "cinebridge-pwa-v2";
 const PRECACHE_URLS = [
   "/offline",
   "/icons/icon-192.png",
@@ -82,4 +82,52 @@ self.addEventListener("fetch", (event) => {
       }),
     );
   }
+});
+
+// Real PWA Web Push Notifications & Release Radar Alerts
+self.addEventListener("push", (event) => {
+  let payload = {
+    title: "CineBridge Release Radar",
+    body: "New cinema alert waiting for you.",
+    url: "/library",
+    tag: "cinebridge-alert",
+  };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      tag: payload.tag || "cinebridge-alert",
+      data: { url: payload.url || "/" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl =
+    (event.notification.data && event.notification.data.url) || "/";
+
+  event.waitUntil(
+    clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windowClients) => {
+        for (const client of windowClients) {
+          if ("focus" in client) {
+            client.navigate(targetUrl);
+            return client.focus();
+          }
+        }
+        return clients.openWindow(targetUrl);
+      }),
+  );
 });

@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   CalendarClock,
+  Clock,
   Eye,
   EyeOff,
   Film,
@@ -16,6 +17,7 @@ import {
   MessageSquare,
   Send,
   ShieldAlert,
+  Tv,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -31,6 +33,12 @@ import {
   type OutingDto,
 } from "@/components/clubs/types";
 import { apiRequest, ApiClientError, optimizePosterUrl } from "@/lib/api-client";
+import {
+  formatSecondsToTimestamp,
+  formatWatchAlongBody,
+  isMarkerLockedByScrubber,
+  parseWatchAlongBody,
+} from "@/lib/watch-along";
 
 export default function ClubDetailPage() {
   const params = useParams<{ id: string }>();
@@ -51,6 +59,11 @@ export default function ClubDetailPage() {
   const [selectedTitle, setSelectedTitle] = useState<CommunityTitlePreviewDto | null>(null);
   const [scheduledFor, setScheduledFor] = useState("");
   const [containsSpoilers, setContainsSpoilers] = useState(false);
+  const [tagTimestamp, setTagTimestamp] = useState("");
+  const [tagEpisode, setTagEpisode] = useState("");
+  const [watchAlongScrubOn, setWatchAlongScrubOn] = useState(false);
+  const [scrubberSeconds, setScrubberSeconds] = useState(0);
+  const [scrubberEpisode, setScrubberEpisode] = useState("S01E01");
   const [posting, setPosting] = useState(false);
 
   // Revealed spoiler discussion IDs
@@ -118,12 +131,16 @@ export default function ClubDetailPage() {
     setError(null);
     setNotice(null);
     try {
+      const encodedBody = formatWatchAlongBody(body.trim(), {
+        episodeCode: tagEpisode,
+        timestamp: tagTimestamp,
+      });
       await apiRequest(`/v1/clubs/${clubId}/discussions`, {
         method: "POST",
         body: JSON.stringify({
           titleId: selectedTitle?.id ?? null,
           topic: topic.trim(),
-          body: body.trim(),
+          body: encodedBody,
           scheduledFor: scheduledFor ? new Date(scheduledFor).toISOString() : null,
           containsSpoilers,
         }),
@@ -133,6 +150,8 @@ export default function ClubDetailPage() {
       setSelectedTitle(null);
       setScheduledFor("");
       setContainsSpoilers(false);
+      setTagTimestamp("");
+      setTagEpisode("");
       setNotice("Discussion thread posted to the club lounge!");
       await load();
     } catch (err) {
@@ -406,6 +425,33 @@ export default function ClubDetailPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-teal-300">
+                    Watch-Along Timestamp (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={tagTimestamp}
+                    onChange={(e) => setTagTimestamp(e.target.value)}
+                    placeholder="e.g. 00:48:12 (locks until scrubbed past)"
+                    className="w-full rounded-xl border border-teal-400/25 bg-[#080b12] px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-violet-300">
+                    Episode Tag (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={tagEpisode}
+                    onChange={(e) => setTagEpisode(e.target.value.toUpperCase())}
+                    placeholder="e.g. S02E04"
+                    className="w-full rounded-xl border border-violet-400/25 bg-[#080b12] px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500"
+                  />
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-amber-200">
                   <input
@@ -437,6 +483,64 @@ export default function ClubDetailPage() {
             </div>
           )}
 
+          {/* Watch-Along Scrubber Bar */}
+          {discussions.length > 0 && (() => {
+            const hasTagged = discussions.some((d) => {
+              const m = parseWatchAlongBody(d.body);
+              return m.timestampSeconds !== null || Boolean(m.episodeCode);
+            });
+            const hasEp = discussions.some((d) => Boolean(parseWatchAlongBody(d.body).episodeCode));
+            const scrubberVisible = watchAlongScrubOn || hasTagged;
+            return (
+              <div className="rounded-3xl border border-teal-400/25 bg-[#0d111b] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWatchAlongScrubOn((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-200"
+                  >
+                    <Clock className="h-4 w-4 text-teal-300" aria-hidden="true" />
+                    Watch-Along Spoiler Scrubber {scrubberVisible ? "(Active)" : "(Click to Enable)"}
+                  </button>
+                  {scrubberVisible && (
+                    <span className="font-mono text-xs font-bold text-teal-300">
+                      {hasEp ? `${scrubberEpisode} · ` : ""}
+                      {formatSecondsToTimestamp(scrubberSeconds)}
+                    </span>
+                  )}
+                </div>
+                {scrubberVisible && (
+                  <div className="mt-3 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hasEp && (
+                        <input
+                          type="text"
+                          value={scrubberEpisode}
+                          onChange={(e) => setScrubberEpisode(e.target.value.toUpperCase())}
+                          placeholder="S01E01"
+                          className="w-24 rounded-lg border border-violet-400/35 bg-[#080b12] px-2.5 py-1 font-mono text-xs font-bold text-violet-200"
+                        />
+                      )}
+                      <span className="text-[11px] text-slate-400">
+                        Drag to your playback position — timestamped reactions ahead of you stay blurred.
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={10800}
+                      step={30}
+                      value={scrubberSeconds}
+                      onChange={(e) => setScrubberSeconds(Number(e.target.value))}
+                      aria-label="Club watch-along playback scrubber"
+                      className="w-full accent-teal-400"
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Discussion Feed */}
           {discussions.length === 0 ? (
             <div className="rounded-3xl border border-dashed border-white/15 bg-[#0d111b] p-8 text-center">
@@ -450,7 +554,16 @@ export default function ClubDetailPage() {
             <div className="space-y-4">
               {discussions.map((d) => {
                 const poster = optimizePosterUrl(d.title?.posterUrl, "w185");
-                const isRevealed = !d.containsSpoilers || revealedSpoilers.has(d.id);
+                const marker = parseWatchAlongBody(d.body);
+                const lockedByTime =
+                  !revealedSpoilers.has(d.id) &&
+                  isMarkerLockedByScrubber(
+                    marker,
+                    scrubberSeconds,
+                    marker.episodeCode ? scrubberEpisode : null,
+                  );
+                const isRevealed =
+                  (!d.containsSpoilers && !lockedByTime) || revealedSpoilers.has(d.id);
                 return (
                   <article
                     key={d.id}
@@ -490,6 +603,20 @@ export default function ClubDetailPage() {
                           {new Date(d.createdAt).toLocaleDateString()}
                         </span>
 
+                        {marker.episodeCode && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-violet-200">
+                            <Tv className="h-3 w-3" aria-hidden="true" />
+                            {marker.episodeCode}
+                          </span>
+                        )}
+
+                        {marker.timestampLabel && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-teal-400/35 bg-teal-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-teal-200">
+                            <Clock className="h-3 w-3" aria-hidden="true" />
+                            {marker.timestampLabel}
+                          </span>
+                        )}
+
                         {d.scheduledFor && (
                           <span className="inline-flex items-center gap-1 rounded-full border border-teal-400/35 bg-teal-500/15 px-2.5 py-0.5 text-[10px] font-bold text-teal-200">
                             <CalendarClock className="h-3 w-3" aria-hidden="true" />
@@ -526,9 +653,11 @@ export default function ClubDetailPage() {
                       {isRevealed ? (
                         <div className="space-y-2">
                           <p className="whitespace-pre-line text-xs leading-relaxed text-slate-300">
-                            {d.body}
+                            {marker.cleanBody}
                           </p>
-                          {d.containsSpoilers && (
+                          {(d.containsSpoilers ||
+                            marker.timestampSeconds !== null ||
+                            Boolean(marker.episodeCode)) && (
                             <button
                               type="button"
                               onClick={() => toggleRevealSpoiler(d.id)}
@@ -540,9 +669,12 @@ export default function ClubDetailPage() {
                           )}
                         </div>
                       ) : (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/30 bg-[#080b12] p-3.5">
-                          <span className="text-xs text-amber-200">
-                            This thread contains plot spoilers. Click to reveal.
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-teal-400/30 bg-[#080b12] p-3.5">
+                          <span className="inline-flex items-center gap-1.5 text-xs text-teal-100">
+                            <Lock className="h-3.5 w-3.5 text-teal-300" aria-hidden="true" />
+                            {lockedByTime
+                              ? `Locked until ${[marker.episodeCode, marker.timestampLabel].filter(Boolean).join(" · ")} — scrub past or click to reveal.`
+                              : "This thread contains plot spoilers. Click to reveal."}
                           </span>
                           <button
                             type="button"

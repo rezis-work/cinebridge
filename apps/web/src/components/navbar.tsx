@@ -28,11 +28,13 @@ import {
   Shield,
   Sparkles,
   Ticket,
+  Trophy,
   User,
   Users,
   X,
 } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { AlertsBell } from "./alerts/alerts-bell";
 import { useAuth } from "./auth-provider";
 import { useNavigationPreferences } from "./navigation-provider";
 import { AvatarDisplay } from "./profile/profile-theme";
@@ -47,6 +49,13 @@ const CORE_NAV = [
 ] as const;
 
 const PERSONAL_EXPLORE = [
+  {
+    href: "/wrapped",
+    labelKey: "nav.wrapped",
+    description: "6-card Cinema Story deck & 9:16 PNG export",
+    icon: Sparkles,
+    accent: "text-amber-300 bg-amber-400/20",
+  },
   {
     href: "/matchmaker",
     labelKey: "nav.matchmaker",
@@ -78,6 +87,13 @@ const PERSONAL_EXPLORE = [
 ] as const;
 
 const COMMUNITY_EXPLORE = [
+  {
+    href: "/predictions",
+    labelKey: "nav.predictions",
+    description: "Oscars, Golden Globes & Box Office prediction leagues",
+    icon: Trophy,
+    accent: "text-amber-300 bg-amber-500/20",
+  },
   {
     href: "/members",
     labelKey: "nav.members",
@@ -398,6 +414,9 @@ export function Navbar() {
                 ⌘K
               </kbd>
             </button>
+
+            {/* Real PWA Push & Release Radar Alerts Bell */}
+            <AlertsBell />
 
             {/* Locale, Region & Mobile Nav Preference Popover */}
             <div className="relative">

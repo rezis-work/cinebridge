@@ -125,6 +125,7 @@ model Preference {
   aiSpoilerSafeMode         Boolean    @default(true) @map("ai_spoiler_safe_mode")
   defaultDiaryVisibility    Visibility @default(PRIVATE) @map("default_diary_visibility")
   selectedStreamingServices String[]   @default([]) @map("selected_streaming_services")
+  alertSettings             Json       @default("{\"releaseRadar\":true,\"friendFiveStar\":true,\"clubOuting\":true,\"tasteTwin\":true,\"pushEnabled\":false}") @map("alert_settings")
   updatedAt                 DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1832,4 +1833,76 @@ model SwipeVote {
   @@unique([participantId, titleId])
   @@index([sessionId, titleId])
   @@map("swipe_votes")
+}
+
+// ============================================================
+// Awards & Box Office Prediction Leagues
+// ============================================================
+
+enum PredictionCategory {
+  AWARDS
+  BOX_OFFICE
+  RATINGS
+}
+
+enum PredictionMarketStatus {
+  OPEN
+  LOCKED
+  RESOLVED
+}
+
+model PredictionMarket {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  slug               String                 @unique @db.VarChar(96)
+  category           PredictionCategory
+  season             String                 @default("2026") @db.VarChar(24)
+  title              String                 @db.VarChar(160)
+  subtitle           String?                @db.VarChar(280)
+  posterUrl          String?                @map("poster_url") @db.VarChar(1024)
+  options            Json                   @default("[]")
+  status             PredictionMarketStatus @default(OPEN)
+  correctOptionIndex Int?                   @map("correct_option_index")
+  pointsBase         Int                    @default(100) @map("points_base")
+  closesAt           DateTime               @map("closes_at") @db.Timestamptz(6)
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  picks PredictionPick[]
+
+  @@index([category, status, closesAt])
+  @@map("prediction_markets")
+}
+
+model PredictionPick {
+  id            String   @id @default(uuid()) @db.Uuid
+  marketId      String   @map("market_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  optionIndex   Int      @map("option_index")
+  confidence    Int      @default(1)
+  pointsAwarded Int?     @map("points_awarded")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  market PredictionMarket @relation(fields: [marketId], references: [id], onDelete: Cascade)
+
+  @@unique([marketId, userId])
+  @@index([userId])
+  @@map("prediction_picks")
+}
+
+// ============================================================
+// Real PWA Push Subscriptions
+// ============================================================
+
+model PushSubscriptionRecord {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  endpoint  String   @unique @db.Text
+  p256dh    String   @db.Text
+  auth      String   @db.Text
+  userAgent String?  @map("user_agent") @db.VarChar(512)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId])
+  @@map("push_subscriptions")
 }

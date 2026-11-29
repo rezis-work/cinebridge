@@ -1,6 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
-import type { CollectionUseCase, PersonalLibraryUseCase } from "@cinebridge/application";
+import type { PrismaClient } from "@cinebridge/db";
+import type {
+  CollectionUseCase,
+  PersonalLibraryUseCase,
+  SearchCatalogUseCase,
+} from "@cinebridge/application";
 import {
   AddCollectionItemRequestSchema,
   CreateCollectionRequestSchema,
@@ -96,11 +101,39 @@ function mapCollectionDetail(detail: CollectionDetail) {
   };
 }
 
+const SmartImportEntrySchema = z.object({
+  title: z.string().trim().min(1).max(260),
+  releaseYear: z.coerce.number().int().min(1888).max(2100).optional(),
+  imdbId: z.string().trim().max(32).optional(),
+  rating: z.coerce.number().min(0.5).max(5).optional(),
+  status: z
+    .enum(["WATCHED", "WATCH_LATER", "WATCHING", "DROPPED", "REWATCH"])
+    .default("WATCHED"),
+  watchedAt: z.string().optional(),
+  notes: z.string().max(1000).optional(),
+});
+
+const SmartImportRequestSchema = z.object({
+  source: z.enum(["LETTERBOXD", "IMDB", "TRAKT", "CUSTOM"]).default("LETTERBOXD"),
+  entries: z.array(SmartImportEntrySchema).min(1).max(250),
+});
+
+function normalizeTitleKey(title: string): string {
+  return title
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 export interface LibraryRouterDeps {
   requireAuth: ReturnType<typeof createRequireAuthMiddleware>;
   optionalAuth: ReturnType<typeof createOptionalAuthMiddleware>;
   personalLibraryUseCase: PersonalLibraryUseCase;
   collectionUseCase: CollectionUseCase;
+  prisma?: PrismaClient;
+  searchCatalogUseCase?: SearchCatalogUseCase;
 }
 
 export function createLibraryRouter(deps: LibraryRouterDeps): Router {
@@ -171,6 +204,257 @@ export function createLibraryRouter(deps: LibraryRouterDeps): Router {
         body.entries,
       );
       res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post("/v1/me/watch-history/smart-import", deps.requireAuth, async (req, res, next) => {
+    try {
+      const body = SmartImportRequestSchema.parse(req.body);
+      const userId = req.principal!.userId;
+
+      if (!deps.prisma) {
+        res.status(503).json({ code: "IMPORT_UNAVAILABLE", message: "Database unavailable" });
+        return;
+      }
+
+      // Deduplicate incoming entries by normalized title + year (preferring WATCHED over WATCH_LATER and keeping ratings)
+      const dedupedMap = new Map<string, z.infer<typeof SmartImportEntrySchema>>();
+      for (const entry of body.entries) {
+        const key = entry.imdbId
+          ? `imdb:${entry.imdbId.toLowerCase()}`
+          : `${normalizeTitleKey(entry.title)}::${entry.releaseYear ?? ""}`;
+        const existing = dedupedMap.get(key);
+        if (!existing) {
+          dedupedMap.set(key, entry);
+        } else {
+          dedupedMap.set(key, {
+            ...existing,
+            status:
+              existing.status === "WATCHED" || entry.status === "WATCHED"
+                ? "WATCHED"
+                : entry.status,
+            rating: entry.rating ?? existing.rating,
+            watchedAt: entry.watchedAt ?? existing.watchedAt,
+            notes: entry.notes ?? existing.notes,
+            imdbId: entry.imdbId ?? existing.imdbId,
+            releaseYear: entry.releaseYear ?? existing.releaseYear,
+          });
+        }
+      }
+      const entries = Array.from(dedupedMap.values());
+
+      // Step 1: Match by IMDb ID in ExternalIdentifier
+      const imdbIds = entries
+        .map((e) => e.imdbId?.trim())
+        .filter((id): id is string => Boolean(id && id.startsWith("tt")));
+
+      const imdbMatchMap = new Map<string, string>();
+      if (imdbIds.length > 0) {
+        const extMatches = await deps.prisma.externalIdentifier.findMany({
+          where: {
+            entityType: "TITLE",
+            externalId: { in: imdbIds },
+          },
+          select: { externalId: true, canonicalEntityId: true },
+        });
+        for (const ext of extMatches) {
+          imdbMatchMap.set(ext.externalId.toLowerCase(), ext.canonicalEntityId);
+        }
+      }
+
+      // Step 2: Batch-match local catalog by canonical title (case-insensitive)
+      const uniqueTitles = Array.from(new Set(entries.map((e) => e.title.trim())));
+      const localCandidates = await deps.prisma.title.findMany({
+        where: {
+          isTombstoned: false,
+          canonicalTitle: { in: uniqueTitles, mode: "insensitive" },
+        },
+        select: {
+          id: true,
+          canonicalTitle: true,
+          releaseYear: true,
+          popularityScore: true,
+        },
+      });
+
+      const localByNorm = new Map<
+        string,
+        Array<{ id: string; releaseYear: number | null; popularityScore: number }>
+      >();
+      for (const t of localCandidates) {
+        const k = normalizeTitleKey(t.canonicalTitle);
+        const list = localByNorm.get(k) ?? [];
+        list.push({
+          id: t.id,
+          releaseYear: t.releaseYear,
+          popularityScore: t.popularityScore,
+        });
+        localByNorm.set(k, list);
+      }
+
+      const resolvedEntries: Array<{
+        titleId: string;
+        source: "local" | "tmdb";
+        entry: z.infer<typeof SmartImportEntrySchema>;
+      }> = [];
+      const unmatchedForTmdb: Array<z.infer<typeof SmartImportEntrySchema>> = [];
+
+      for (const entry of entries) {
+        const imdbHit = entry.imdbId ? imdbMatchMap.get(entry.imdbId.toLowerCase()) : undefined;
+        if (imdbHit) {
+          resolvedEntries.push({ titleId: imdbHit, source: "local", entry });
+          continue;
+        }
+        const norm = normalizeTitleKey(entry.title);
+        const candidates = localByNorm.get(norm);
+        if (candidates && candidates.length > 0) {
+          const best =
+            (entry.releaseYear
+              ? candidates.find(
+                  (c) =>
+                    c.releaseYear !== null && Math.abs(c.releaseYear - entry.releaseYear!) <= 1,
+                )
+              : undefined) ??
+            [...candidates].sort((a, b) => b.popularityScore - a.popularityScore)[0]!;
+          resolvedEntries.push({ titleId: best.id, source: "local", entry });
+          continue;
+        }
+        unmatchedForTmdb.push(entry);
+      }
+
+      // Step 3: Auto-import up to 24 unmatched titles live from TMDB via SearchCatalogUseCase
+      const unmatchedTitles: string[] = [];
+      let importedFromTmdb = 0;
+
+      if (deps.searchCatalogUseCase && unmatchedForTmdb.length > 0) {
+        const toLookup = unmatchedForTmdb.slice(0, 24);
+        const overflow = unmatchedForTmdb.slice(24);
+        for (const o of overflow) unmatchedTitles.push(o.title);
+
+        const CHUNK = 4;
+        for (let i = 0; i < toLookup.length; i += CHUNK) {
+          const slice = toLookup.slice(i, i + CHUNK);
+          const results = await Promise.all(
+            slice.map(async (entry) => {
+              try {
+                const res = await deps.searchCatalogUseCase!.execute({
+                  q: entry.title,
+                  includeExternal: true,
+                  limit: 3,
+                });
+                const normTarget = normalizeTitleKey(entry.title);
+                const best =
+                  res.items.find(
+                    (it) =>
+                      normalizeTitleKey(it.canonicalTitle) === normTarget &&
+                      (!entry.releaseYear ||
+                        !it.releaseYear ||
+                        Math.abs(it.releaseYear - entry.releaseYear) <= 1),
+                  ) ?? res.items[0];
+                return best ? { entry, titleId: best.id } : { entry, titleId: null };
+              } catch {
+                return { entry, titleId: null };
+              }
+            }),
+          );
+          for (const r of results) {
+            if (r.titleId) {
+              resolvedEntries.push({ titleId: r.titleId, source: "tmdb", entry: r.entry });
+              importedFromTmdb += 1;
+            } else {
+              unmatchedTitles.push(r.entry.title);
+            }
+          }
+        }
+      } else {
+        for (const u of unmatchedForTmdb) unmatchedTitles.push(u.title);
+      }
+
+      // Step 4: Upsert WatchEntries & Ratings cleanly
+      let importedCount = 0;
+      let ratingsSaved = 0;
+      const seenTitleIds = new Set<string>();
+
+      for (const item of resolvedEntries) {
+        if (seenTitleIds.has(item.titleId)) continue;
+        seenTitleIds.add(item.titleId);
+
+        let watchedDate: Date | null = null;
+        if (item.entry.watchedAt) {
+          const parsed = new Date(item.entry.watchedAt);
+          if (!Number.isNaN(parsed.getTime())) watchedDate = parsed;
+        } else if (item.entry.status === "WATCHED") {
+          watchedDate = new Date();
+        }
+
+        await deps.prisma.watchEntry.upsert({
+          where: { userId_titleId: { userId, titleId: item.titleId } },
+          update: {
+            status: item.entry.status,
+            ...(watchedDate ? { watchedAt: watchedDate } : {}),
+            ...(item.entry.notes ? { notes: item.entry.notes } : {}),
+            ...(item.entry.rating && item.entry.rating >= 4.5 ? { isFavorite: true } : {}),
+          },
+          create: {
+            userId,
+            titleId: item.titleId,
+            status: item.entry.status,
+            watchedAt: watchedDate,
+            notes: item.entry.notes ?? null,
+            isFavorite: Boolean(item.entry.rating && item.entry.rating >= 4.5),
+          },
+        });
+        importedCount += 1;
+
+        if (typeof item.entry.rating === "number" && Number.isFinite(item.entry.rating)) {
+          const snapped = Math.min(5, Math.max(0.5, Math.round(item.entry.rating * 2) / 2));
+          await deps.prisma.rating.upsert({
+            where: { userId_titleId: { userId, titleId: item.titleId } },
+            update: { score: snapped },
+            create: { userId, titleId: item.titleId, score: snapped },
+          });
+          ratingsSaved += 1;
+        }
+      }
+
+      // Step 5: Build All-Time 4 suggestions from user's highest-rated titles
+      const topRatings = await deps.prisma.rating.findMany({
+        where: { userId },
+        orderBy: [{ score: "desc" }, { updatedAt: "desc" }],
+        take: 4,
+        include: {
+          title: {
+            include: {
+              mediaAssets: {
+                where: { kind: "POSTER" },
+                take: 1,
+              },
+            },
+          },
+        },
+      });
+
+      const suggestedAllTimeFour = topRatings.map((r) => ({
+        id: r.title.id,
+        canonicalTitle: r.title.canonicalTitle,
+        releaseYear: r.title.releaseYear,
+        posterUrl: r.title.mediaAssets[0]?.sourceUrl ?? null,
+        score: r.score,
+      }));
+
+      res.status(200).json({
+        source: body.source,
+        totalSubmitted: entries.length,
+        imported: importedCount,
+        ratingsSaved,
+        matchedLocal: resolvedEntries.filter((r) => r.source === "local").length,
+        importedFromTmdb,
+        skipped: unmatchedTitles.length,
+        unmatchedTitles: unmatchedTitles.slice(0, 15),
+        suggestedAllTimeFour,
+      });
     } catch (err) {
       next(err);
     }

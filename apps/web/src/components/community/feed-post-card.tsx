@@ -6,6 +6,7 @@ import {
   BarChart2,
   Bookmark,
   Check,
+  Clock,
   CornerDownRight,
   Eye,
   Film,
@@ -14,6 +15,7 @@ import {
   Heart,
   Link2,
   Loader2,
+  Lock,
   MessageCircle,
   MoreHorizontal,
   Plus,
@@ -21,11 +23,18 @@ import {
   ShieldAlert,
   Ticket,
   Trash2,
+  Tv,
   UserCheck,
   UserPlus,
   VolumeX,
 } from "lucide-react";
 import { apiRequest, ApiClientError, optimizePosterUrl } from "@/lib/api-client";
+import {
+  formatSecondsToTimestamp,
+  formatWatchAlongBody,
+  isMarkerLockedByScrubber,
+  parseWatchAlongBody,
+} from "@/lib/watch-along";
 import {
   formatRelativeTime,
   getInitials,
@@ -107,6 +116,12 @@ export function FeedPostCard({
   const [comments, setComments] = useState<CommentDto[]>([]);
   const [commentBody, setCommentBody] = useState("");
   const [commentSpoiler, setCommentSpoiler] = useState(false);
+  const [commentTagOpen, setCommentTagOpen] = useState(false);
+  const [commentTimestamp, setCommentTimestamp] = useState("");
+  const [commentEpisode, setCommentEpisode] = useState("");
+  const [watchAlongActive, setWatchAlongActive] = useState(false);
+  const [scrubberSeconds, setScrubberSeconds] = useState(0);
+  const [scrubberEpisode, setScrubberEpisode] = useState("S01E01");
   const [submittingComment, setSubmittingComment] = useState(false);
   const [replyingToId, setReplyingToId] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState("");
@@ -128,10 +143,15 @@ export function FeedPostCard({
   const poster = optimizePosterUrl(post.title?.posterUrl, "w185");
 
   // Group comments into top-level and nested replies by parentCommentId
-  const { topLevel, repliesByParent } = useMemo(() => {
+  const { topLevel, repliesByParent, hasTimestampedComments, hasEpisodeComments } = useMemo(() => {
     const top: CommentDto[] = [];
     const byParent = new Map<string, CommentDto[]>();
+    let hasTs = false;
+    let hasEp = false;
     for (const c of comments) {
+      const parsed = parseWatchAlongBody(c.body);
+      if (parsed.timestampSeconds !== null) hasTs = true;
+      if (parsed.episodeCode) hasEp = true;
       if (c.parentCommentId) {
         const list = byParent.get(c.parentCommentId) ?? [];
         list.push(c);
@@ -140,8 +160,15 @@ export function FeedPostCard({
         top.push(c);
       }
     }
-    return { topLevel: top, repliesByParent: byParent };
+    return {
+      topLevel: top,
+      repliesByParent: byParent,
+      hasTimestampedComments: hasTs,
+      hasEpisodeComments: hasEp,
+    };
   }, [comments]);
+
+  const showWatchAlongBar = watchAlongActive || hasTimestampedComments || hasEpisodeComments;
 
   const toggleComments = async () => {
     if (commentsOpen) {
@@ -161,16 +188,23 @@ export function FeedPostCard({
   };
 
   const submitComment = async (parentId: string | null) => {
-    const text = (parentId ? replyBody : commentBody).trim();
+    const rawText = (parentId ? replyBody : commentBody).trim();
     const isSpoiler = parentId ? replySpoiler : commentSpoiler;
-    if (!text) return;
+    if (!rawText) return;
+
+    const encodedBody = parentId
+      ? rawText
+      : formatWatchAlongBody(rawText, {
+          episodeCode: commentEpisode,
+          timestamp: commentTimestamp,
+        });
 
     setSubmittingComment(true);
     try {
       const created = await apiRequest<CommentDto>(`/v1/social/posts/${post.id}/comments`, {
         method: "POST",
         body: JSON.stringify({
-          body: text,
+          body: encodedBody,
           parentCommentId: parentId,
           containsSpoilers: isSpoiler,
         }),
@@ -183,6 +217,8 @@ export function FeedPostCard({
       } else {
         setCommentBody("");
         setCommentSpoiler(false);
+        setCommentTimestamp("");
+        setCommentEpisode("");
       }
       onCommentAdded(post.id);
     } catch (err) {
@@ -584,9 +620,69 @@ export function FeedPostCard({
         </button>
       </div>
 
-      {/* Threaded Spoiler-Protected Comments Section */}
+      {/* Threaded Spoiler-Protected Comments Section + Watch-Along Mode */}
       {commentsOpen && (
         <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
+          {/* Watch-Along Scrubber Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setWatchAlongActive((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition ${
+                showWatchAlongBar
+                  ? "border-teal-400/45 bg-teal-500/15 text-teal-200"
+                  : "border-white/10 bg-[#080b12] text-slate-400 hover:border-teal-400/35 hover:text-teal-200"
+              }`}
+            >
+              <Clock className="h-3 w-3" aria-hidden="true" />
+              Watch-Along Spoiler Scrubber {showWatchAlongBar ? "ON" : ""}
+            </button>
+            {showWatchAlongBar && (
+              <span className="font-mono text-[11px] font-bold text-teal-300">
+                {hasEpisodeComments ? `${scrubberEpisode} · ` : ""}
+                {formatSecondsToTimestamp(scrubberSeconds)}
+              </span>
+            )}
+          </div>
+
+          {showWatchAlongBar && (
+            <div className="space-y-2 rounded-2xl border border-teal-400/25 bg-teal-950/20 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-teal-200">
+                  Your Playback Position:
+                </label>
+                {hasEpisodeComments && (
+                  <input
+                    type="text"
+                    value={scrubberEpisode}
+                    onChange={(e) => setScrubberEpisode(e.target.value.toUpperCase())}
+                    placeholder="S01E01"
+                    className="w-20 rounded-lg border border-teal-400/30 bg-[#080b12] px-2 py-0.5 font-mono text-[11px] font-bold text-teal-200"
+                  />
+                )}
+                <span className="ml-auto text-[10px] text-slate-400">
+                  Reactions ahead of this timestamp stay blurred
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={10800}
+                step={30}
+                value={scrubberSeconds}
+                onChange={(e) => setScrubberSeconds(Number(e.target.value))}
+                aria-label="Watch-along playback timestamp scrubber"
+                className="w-full accent-teal-400"
+              />
+              <div className="flex justify-between font-mono text-[10px] text-slate-500">
+                <span>00:00:00</span>
+                <span>01:00:00</span>
+                <span>02:00:00</span>
+                <span>03:00:00</span>
+              </div>
+            </div>
+          )}
+
           {loadingComments ? (
             <div className="flex items-center gap-2 text-xs text-slate-400">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" aria-hidden="true" />
@@ -597,7 +693,15 @@ export function FeedPostCard({
           ) : (
             <div className="space-y-2.5">
               {topLevel.map((c) => {
-                const cMasked = c.containsSpoilers && !revealedComments[c.id];
+                const marker = parseWatchAlongBody(c.body);
+                const lockedByTime =
+                  !revealedComments[c.id] &&
+                  isMarkerLockedByScrubber(
+                    marker,
+                    scrubberSeconds,
+                    hasEpisodeComments ? scrubberEpisode : null,
+                  );
+                const cMasked = (c.containsSpoilers || lockedByTime) && !revealedComments[c.id];
                 const nested = repliesByParent.get(c.id) ?? [];
                 const cUsername = c.author?.username ?? "member";
 
@@ -605,7 +709,7 @@ export function FeedPostCard({
                   <div key={c.id} className="space-y-2">
                     <div className="rounded-2xl border border-white/10 bg-[#080b12] p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <Link
                             href={`/u/${cUsername}`}
                             className="font-bold text-white hover:text-amber-300"
@@ -617,6 +721,18 @@ export function FeedPostCard({
                           <span className="text-[11px] text-slate-500">
                             {formatRelativeTime(c.createdAt)}
                           </span>
+                          {marker.episodeCode && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-200">
+                              <Tv className="h-2.5 w-2.5" aria-hidden="true" />
+                              {marker.episodeCode}
+                            </span>
+                          )}
+                          {marker.timestampLabel && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-teal-400/35 bg-teal-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-teal-200">
+                              <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                              {marker.timestampLabel}
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-2">
                           {viewerUserId && (
@@ -645,21 +761,26 @@ export function FeedPostCard({
                       </div>
 
                       {cMasked ? (
-                        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
-                          <span>Spoiler hidden</span>
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-400/30 bg-teal-500/10 px-3 py-2 text-[11px] text-teal-100">
+                          <span className="inline-flex items-center gap-1.5 font-semibold">
+                            <Lock className="h-3.5 w-3.5 text-teal-300" aria-hidden="true" />
+                            {lockedByTime
+                              ? `Locked until ${[marker.episodeCode, marker.timestampLabel].filter(Boolean).join(" · ")} — scrub past to unlock`
+                              : "Spoiler hidden"}
+                          </span>
                           <button
                             type="button"
                             onClick={() =>
                               setRevealedComments((prev) => ({ ...prev, [c.id]: true }))
                             }
-                            className="font-bold underline"
+                            className="font-extrabold text-amber-300 underline"
                           >
-                            Reveal
+                            Reveal anyway
                           </button>
                         </div>
                       ) : (
                         <p className="mt-1.5 whitespace-pre-wrap leading-relaxed text-slate-300">
-                          {c.body}
+                          {marker.cleanBody}
                         </p>
                       )}
                     </div>
@@ -778,15 +899,59 @@ export function FeedPostCard({
                   Reply
                 </button>
               </div>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-400">
-                <input
-                  type="checkbox"
-                  checked={commentSpoiler}
-                  onChange={(e) => setCommentSpoiler(e.target.checked)}
-                  className="accent-amber-400"
-                />
-                Shield comment as spoiler
-              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-400">
+                  <input
+                    type="checkbox"
+                    checked={commentSpoiler}
+                    onChange={(e) => setCommentSpoiler(e.target.checked)}
+                    className="accent-amber-400"
+                  />
+                  Shield comment as spoiler
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setCommentTagOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold transition ${
+                    commentTagOpen || commentTimestamp || commentEpisode
+                      ? "border-teal-400/45 bg-teal-500/15 text-teal-200"
+                      : "border-white/10 text-slate-400 hover:border-teal-400/35 hover:text-teal-200"
+                  }`}
+                >
+                  <Clock className="h-3 w-3" aria-hidden="true" />
+                  Tag Timestamp / Episode
+                </button>
+              </div>
+
+              {commentTagOpen && (
+                <div className="grid grid-cols-2 gap-2 rounded-xl border border-teal-400/25 bg-teal-950/20 p-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold text-teal-200">
+                      Timestamp (HH:MM:SS)
+                    </label>
+                    <input
+                      type="text"
+                      value={commentTimestamp}
+                      onChange={(e) => setCommentTimestamp(e.target.value)}
+                      placeholder="00:48:12"
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-[#080b12] px-2.5 py-1 font-mono text-xs text-white placeholder:text-slate-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-violet-200">
+                      Episode (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={commentEpisode}
+                      onChange={(e) => setCommentEpisode(e.target.value.toUpperCase())}
+                      placeholder="S02E04"
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-[#080b12] px-2.5 py-1 font-mono text-xs text-white placeholder:text-slate-600"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <p className="text-xs text-slate-400">

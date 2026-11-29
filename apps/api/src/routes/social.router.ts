@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import type { PrismaClient } from "@cinebridge/db";
 import type { ModerationUseCase, SocialUseCase } from "@cinebridge/application";
 import {
   AppealReportRequestSchema,
@@ -28,6 +29,7 @@ export interface SocialRouterDeps {
   optionalAuth: ReturnType<typeof createOptionalAuthMiddleware>;
   socialUseCase: SocialUseCase;
   moderationUseCase: ModerationUseCase;
+  prisma?: PrismaClient;
 }
 
 export function createSocialRouter(deps: SocialRouterDeps): Router {
@@ -55,6 +57,35 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
         username,
         req.principal ?? null,
       );
+      if (deps.prisma && showcase.profile?.userId) {
+        try {
+          const picksCount = await deps.prisma.predictionPick.count({
+            where: { userId: showcase.profile.userId },
+          });
+          if (
+            picksCount >= 3 &&
+            Array.isArray(showcase.passport?.earnedBadges) &&
+            !showcase.passport.earnedBadges.some((b) => b.code === "PREDICTION_LEAGUE")
+          ) {
+            const titleEn =
+              picksCount >= 7
+                ? "2026 Grand Oracle"
+                : picksCount >= 5
+                  ? "2026 Awards Insider"
+                  : "2026 Prediction League";
+            showcase.passport.earnedBadges = [
+              {
+                code: "PREDICTION_LEAGUE",
+                titleEn,
+                descriptionEn: `Locked in ${picksCount} seasonal Awards & Box Office predictions`,
+              },
+              ...showcase.passport.earnedBadges,
+            ].slice(0, 6);
+          }
+        } catch {
+          // Non-fatal: prediction badge enrichment is best-effort
+        }
+      }
       res.status(200).json(showcase);
     } catch (err) {
       next(err);
