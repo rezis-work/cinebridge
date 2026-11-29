@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import { optimizePosterUrl } from "@/lib/api-client";
+import { TasteTwinsSpotlight } from "@/components/search/taste-twins-spotlight";
 import type { ClubLiteDto, FeedPostDto, PublicShelfLiteDto } from "./types";
 
 interface CommunitySidebarProps {
@@ -112,6 +113,9 @@ export function CommunitySidebar({
           </div>
         </div>
       </div>
+
+      {/* 1.5. Your Taste Twins Discovery Widget */}
+      <TasteTwinsSpotlight variant="sidebar" limit={3} />
 
       {/* 2. Hot Films Being Discussed */}
       {hotFilms.length > 0 && (

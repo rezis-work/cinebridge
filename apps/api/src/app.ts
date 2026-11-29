@@ -36,6 +36,7 @@ import {
   type SearchCatalogUseCase,
   type SignUpUseCase,
   type SocialUseCase,
+  type VectorStoreProvider,
 } from "@cinebridge/application";
 import type { ApiEnv } from "@cinebridge/config";
 import {
@@ -230,6 +231,9 @@ export function createExpressApp(
       ),
       prisma: container.isBound(DB_TYPES.PrismaClient)
         ? container.get<PrismaClient>(DB_TYPES.PrismaClient)
+        : undefined,
+      vectorStore: container.isBound(TYPES.VectorStoreProvider)
+        ? container.get<VectorStoreProvider>(TYPES.VectorStoreProvider)
         : undefined,
     }),
   );

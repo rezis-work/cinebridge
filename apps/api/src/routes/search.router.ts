@@ -1,7 +1,12 @@
 import { Router } from "express";
 import { z } from "zod";
-import type { GetTrendingTitlesUseCase, SearchCatalogUseCase } from "@cinebridge/application";
+import type {
+  GetTrendingTitlesUseCase,
+  SearchCatalogUseCase,
+  VectorStoreProvider,
+} from "@cinebridge/application";
 import type { PrismaClient } from "@cinebridge/db";
+import { cosineSimilarity } from "@cinebridge/domain";
 import type { createOptionalAuthMiddleware } from "../middleware/auth.js";
 
 export interface SearchRouterDeps {
@@ -9,6 +14,7 @@ export interface SearchRouterDeps {
   searchCatalogUseCase: SearchCatalogUseCase;
   getTrendingTitlesUseCase: GetTrendingTitlesUseCase;
   prisma?: PrismaClient;
+  vectorStore?: VectorStoreProvider;
 }
 
 export type ArchetypeCategorySlug =
@@ -21,6 +27,14 @@ export type ArchetypeCategorySlug =
   | "action"
   | "documentary"
   | "eclectic";
+
+export type DiscoveryLens = "all" | "twins" | "reviewers" | "diary" | "local";
+
+export interface SharedFavoriteTitleDto {
+  titleId: string;
+  canonicalTitle: string;
+  posterUrl: string | null;
+}
 
 export interface MemberSearchResultItem {
   userId: string;
@@ -37,8 +51,17 @@ export interface MemberSearchResultItem {
   followersCount: number;
   watchedCount: number;
   reviewsCount: number;
+  reviewHelpfulVotes: number;
+  publicDiaryVisitsCount: number;
+  countryCode: string | null;
+  publicCity: string | null;
+  isSameCountry: boolean;
+  isSameCity: boolean;
   tasteMatchPct: number | null;
+  matchVerdict: string | null;
+  matchVectorPowered: boolean;
   sharedTitlesCount: number;
+  sharedFavorites: SharedFavoriteTitleDto[];
   viewerIsFollowing: boolean;
   isSelf: boolean;
   pinnedPosters: string[];
@@ -56,6 +79,22 @@ const ARCHETYPE_OPTIONS: Array<{ slug: ArchetypeCategorySlug; label: string }> =
   { slug: "documentary", label: "Documentary Archivists" },
   { slug: "eclectic", label: "Eclectic Explorers" },
 ];
+
+function meanUnitVector(vectors: number[][]): number[] | null {
+  const first = vectors[0];
+  if (!first || first.length === 0) return null;
+  const dim = first.length;
+  const sum = new Array<number>(dim).fill(0);
+  for (const v of vectors) {
+    if (v.length !== dim) continue;
+    for (let i = 0; i < dim; i++) sum[i] = (sum[i] ?? 0) + (v[i] ?? 0);
+  }
+  let normSq = 0;
+  for (let i = 0; i < dim; i++) normSq += (sum[i] ?? 0) ** 2;
+  const norm = Math.sqrt(normSq);
+  if (norm <= 1e-8) return null;
+  return sum.map((x) => x / norm);
+}
 
 function classifyArchetype(params: {
   topGenres: Array<{ name: string; count: number }>;
@@ -154,45 +193,134 @@ function genreCosine(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, numb
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-function computeFastTasteMatch(params: {
+function getTasteVerdict(pct: number): string {
+  if (pct >= 88) return "Cinema Soulmates";
+  if (pct >= 76) return "Kindred Cinephiles";
+  if (pct >= 62) return "Great Double-Feature Match";
+  if (pct >= 48) return "Complementary Tastes";
+  return "Wildcard Pairing";
+}
+
+function computeTasteTwinMatch(params: {
   viewerTitleIds: ReadonlySet<string>;
+  viewerFavIds: ReadonlySet<string>;
   viewerRatings: ReadonlyMap<string, number>;
   viewerGenres: ReadonlyMap<string, number>;
+  viewerVector: number[] | null;
   targetTitleIds: ReadonlySet<string>;
+  targetFavIds: ReadonlySet<string>;
   targetRatings: ReadonlyMap<string, number>;
   targetGenres: ReadonlyMap<string, number>;
-}): { scorePct: number | null; sharedCount: number } {
-  if (params.viewerTitleIds.size === 0 || params.targetTitleIds.size === 0) {
-    return { scorePct: null, sharedCount: 0 };
+  targetVector: number[] | null;
+}): {
+  scorePct: number | null;
+  verdict: string | null;
+  vectorPowered: boolean;
+  sharedCount: number;
+  sharedLovedTitleIds: string[];
+} {
+  if (
+    (params.viewerTitleIds.size === 0 && params.viewerRatings.size === 0) ||
+    (params.targetTitleIds.size === 0 && params.targetRatings.size === 0)
+  ) {
+    return {
+      scorePct: null,
+      verdict: null,
+      vectorPowered: false,
+      sharedCount: 0,
+      sharedLovedTitleIds: [],
+    };
   }
 
   let sharedCount = 0;
   let ratingSimSum = 0;
   let ratedOverlap = 0;
 
-  for (const titleId of params.targetTitleIds) {
-    if (!params.viewerTitleIds.has(titleId)) continue;
+  const sharedCandidates: Array<{ titleId: string; priority: number; combined: number }> = [];
+
+  const allTargetIds = new Set<string>([
+    ...params.targetTitleIds,
+    ...params.targetRatings.keys(),
+  ]);
+
+  for (const titleId of allTargetIds) {
+    const viewerHas = params.viewerTitleIds.has(titleId) || params.viewerRatings.has(titleId);
+    if (!viewerHas) continue;
     sharedCount += 1;
+
     const vr = params.viewerRatings.get(titleId);
     const tr = params.targetRatings.get(titleId);
     if (vr !== undefined && tr !== undefined) {
       ratedOverlap += 1;
       ratingSimSum += Math.max(0, 1 - Math.abs(vr - tr) / 4);
     }
+
+    const bothLoved =
+      (vr !== undefined && tr !== undefined && vr >= 4 && tr >= 4) ||
+      (params.viewerFavIds.has(titleId) && params.targetFavIds.has(titleId));
+
+    const oneLovedAndOtherWatched =
+      (vr !== undefined && vr >= 4) ||
+      (tr !== undefined && tr >= 4) ||
+      params.viewerFavIds.has(titleId) ||
+      params.targetFavIds.has(titleId);
+
+    sharedCandidates.push({
+      titleId,
+      priority: bothLoved ? 3 : oneLovedAndOtherWatched ? 2 : 1,
+      combined: (vr ?? 3.5) + (tr ?? 3.5),
+    });
   }
 
-  const gSim = genreCosine(params.viewerGenres, params.targetGenres);
-  const overlapRatio =
-    sharedCount / Math.max(1, Math.min(params.viewerTitleIds.size, params.targetTitleIds.size));
-  const ratingSim = ratedOverlap > 0 ? ratingSimSum / ratedOverlap : gSim;
+  sharedCandidates.sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    return b.combined - a.combined;
+  });
 
-  const blended =
-    ratedOverlap > 0
-      ? 0.48 * gSim + 0.34 * ratingSim + 0.18 * Math.min(1, overlapRatio * 2.2)
-      : 0.72 * gSim + 0.28 * Math.min(1, overlapRatio * 2.5);
+  const genreSim = genreCosine(params.viewerGenres, params.targetGenres);
+  const ratingSim = ratedOverlap > 0 ? ratingSimSum / ratedOverlap : null;
 
-  const scorePct = Math.max(18, Math.min(99, Math.round(blended * 100)));
-  return { scorePct, sharedCount };
+  let vectorSim: number | null = null;
+  if (params.viewerVector && params.targetVector) {
+    vectorSim = Math.max(
+      0,
+      Math.min(1, (cosineSimilarity(params.viewerVector, params.targetVector) + 1) / 2),
+    );
+  }
+
+  // Exact same blend formula as /u/[username] showcase so match % is 100% consistent across CineBridge!
+  let rawBlend = genreSim;
+  if (vectorSim !== null && ratingSim !== null) {
+    rawBlend = vectorSim * 0.45 + genreSim * 0.3 + ratingSim * 0.25;
+  } else if (vectorSim !== null) {
+    rawBlend = vectorSim * 0.55 + genreSim * 0.45;
+  } else if (ratingSim !== null) {
+    rawBlend = genreSim * 0.55 + ratingSim * 0.45;
+  }
+
+  const scorePct = Math.max(38, Math.min(99, Math.round(rawBlend * 100)));
+  return {
+    scorePct,
+    verdict: getTasteVerdict(scorePct),
+    vectorPowered: vectorSim !== null,
+    sharedCount,
+    sharedLovedTitleIds: sharedCandidates.slice(0, 3).map((s) => s.titleId),
+  };
+}
+
+function pickTopVectorIdsForUser(
+  watched: ReadonlySet<string>,
+  favs: ReadonlySet<string>,
+  ratings: ReadonlyMap<string, number>,
+): string[] {
+  const highRated = [...ratings.entries()]
+    .filter(([, score]) => score >= 4)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([id]) => id);
+  if (highRated.length > 0) return highRated;
+  if (favs.size > 0) return [...favs].slice(0, 8);
+  return [...watched].slice(0, 6);
 }
 
 const MembersQuerySchema = z.object({
@@ -210,9 +338,17 @@ const MembersQuerySchema = z.object({
       "eclectic",
     ])
     .optional(),
+  lens: z.enum(["all", "twins", "reviewers", "diary", "local"]).default("all"),
+  country: z.string().trim().length(2).optional(),
+  city: z.string().trim().max(80).optional(),
   sort: z.enum(["match", "popular", "active", "newest"]).optional(),
   page: z.coerce.number().int().min(1).max(100).default(1),
   limit: z.coerce.number().int().min(1).max(48).default(24),
+});
+
+const TasteTwinsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(12).default(6),
+  country: z.string().trim().length(2).optional(),
 });
 
 const UniversalQuerySchema = z.object({
@@ -220,14 +356,27 @@ const UniversalQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(8).default(5),
 });
 
+interface SearchMembersContext {
+  viewerWatchedCount: number;
+  viewerRatedCount: number;
+  viewerCountryCode: string | null;
+  viewerPublicCity: string | null;
+  vectorPowered: boolean;
+}
+
 async function searchMembersBatched(params: {
   prisma: PrismaClient;
+  vectorStore?: VectorStoreProvider;
   viewerUserId: string | null;
   rawQuery?: string;
   archetype?: ArchetypeCategorySlug;
+  lens?: DiscoveryLens;
+  countryFilter?: string;
+  cityFilter?: string;
   sort?: "match" | "popular" | "active" | "newest";
   page: number;
   limit: number;
+  excludeSelf?: boolean;
 }): Promise<{
   items: MemberSearchResultItem[];
   totalCount: number;
@@ -235,8 +384,20 @@ async function searchMembersBatched(params: {
   pageSize: number;
   totalPages: number;
   availableArchetypes: typeof ARCHETYPE_OPTIONS;
+  viewerContext: SearchMembersContext;
 }> {
-  const { prisma, viewerUserId, archetype, page, limit } = params;
+  const {
+    prisma,
+    vectorStore,
+    viewerUserId,
+    archetype,
+    lens = "all",
+    countryFilter,
+    cityFilter,
+    page,
+    limit,
+    excludeSelf = false,
+  } = params;
   const cleanQ = (params.rawQuery ?? "").replace(/^@+/, "").trim();
   const qLower = cleanQ.toLowerCase();
 
@@ -256,7 +417,6 @@ async function searchMembersBatched(params: {
   }
 
   // 2. Fetch candidate profiles (bounded at 120 to stay light on 512MB Postgres)
-  // If user searches an archetype word like "sci-fi" or "noir", don't filter them out before computing archetypes
   const archetypeKeywords = [
     "sci-fi",
     "scifi",
@@ -305,6 +465,7 @@ async function searchMembersBatched(params: {
       avatarAssetKey: true,
       accentTheme: true,
       isPrivate: true,
+      showPassportPublicly: true,
       pinnedFavoriteTitleIds: true,
       createdAt: true,
     },
@@ -320,6 +481,13 @@ async function searchMembersBatched(params: {
       pageSize: limit,
       totalPages: 1,
       availableArchetypes: ARCHETYPE_OPTIONS,
+      viewerContext: {
+        viewerWatchedCount: 0,
+        viewerRatedCount: 0,
+        viewerCountryCode: countryFilter?.toUpperCase() ?? null,
+        viewerPublicCity: null,
+        vectorPowered: false,
+      },
     };
   }
 
@@ -327,23 +495,40 @@ async function searchMembersBatched(params: {
   const publicCandidateIds = candidates
     .filter((c) => !c.isPrivate || c.userId === viewerUserId)
     .map((c) => c.userId);
+  const publicPassportIds = candidates
+    .filter((c) => (!c.isPrivate && c.showPassportPublicly !== false) || c.userId === viewerUserId)
+    .map((c) => c.userId);
 
   const watchUserIds = viewerUserId
     ? [...new Set([...publicCandidateIds, viewerUserId])]
     : publicCandidateIds;
+  const diaryUserIds = viewerUserId
+    ? [...new Set([...publicPassportIds, viewerUserId])]
+    : publicPassportIds;
 
-  // 3. Single parallel batch for counts, follows, watches, ratings (zero N+1)
-  const [followerGroups, reviewGroups, viewerFollows, watchRows, ratingRows] = await Promise.all([
+  // 3. Single parallel batch for counts, follows, watches, ratings, public diary visits, and preferences (zero N+1)
+  const [
+    followerGroups,
+    reviewGroups,
+    viewerFollows,
+    watchRows,
+    ratingRows,
+    diaryVisitRows,
+    preferenceRows,
+  ] = await Promise.all([
     prisma.follow.groupBy({
       by: ["followingId"],
       where: { followingId: { in: candidateIds } },
       _count: { _all: true },
     }),
-    prisma.review.groupBy({
-      by: ["userId"],
-      where: { userId: { in: publicCandidateIds }, isRemoved: false },
-      _count: { _all: true },
-    }),
+    publicCandidateIds.length > 0
+      ? prisma.review.groupBy({
+          by: ["userId"],
+          where: { userId: { in: publicCandidateIds }, isRemoved: false },
+          _count: { _all: true },
+          _sum: { helpfulCount: true },
+        })
+      : Promise.resolve([]),
     viewerUserId
       ? prisma.follow.findMany({
           where: { followerId: viewerUserId, followingId: { in: candidateIds } },
@@ -352,8 +537,8 @@ async function searchMembersBatched(params: {
       : Promise.resolve([]),
     watchUserIds.length > 0
       ? prisma.watchEntry.findMany({
-          where: { userId: { in: watchUserIds }, status: "WATCHED" },
-          select: { userId: true, titleId: true },
+          where: { userId: { in: watchUserIds }, status: { in: ["WATCHED", "REWATCH"] } },
+          select: { userId: true, titleId: true, isFavorite: true },
           take: 4000,
         })
       : Promise.resolve([]),
@@ -364,17 +549,36 @@ async function searchMembersBatched(params: {
           take: 4000,
         })
       : Promise.resolve([]),
+    diaryUserIds.length > 0
+      ? prisma.cinemaVisit.findMany({
+          where: { userId: { in: diaryUserIds }, visibility: "PUBLIC" },
+          select: { userId: true, shareLocation: true, city: true, countryCode: true },
+          take: 3000,
+        })
+      : Promise.resolve([]),
+    watchUserIds.length > 0
+      ? prisma.preference.findMany({
+          where: { userId: { in: watchUserIds } },
+          select: { userId: true, countryCode: true },
+        })
+      : Promise.resolve([]),
   ]);
 
   const followersMap = new Map<string, number>();
   for (const g of followerGroups) followersMap.set(g.followingId, g._count._all);
 
-  const reviewsMap = new Map<string, number>();
-  for (const g of reviewGroups) reviewsMap.set(g.userId, g._count._all);
+  const reviewsMap = new Map<string, { count: number; helpful: number }>();
+  for (const g of reviewGroups) {
+    reviewsMap.set(g.userId, {
+      count: g._count._all,
+      helpful: g._sum.helpfulCount ?? 0,
+    });
+  }
 
   const followingSet = new Set(viewerFollows.map((f) => f.followingId));
 
   const userWatchedTitles = new Map<string, Set<string>>();
+  const userFavTitles = new Map<string, Set<string>>();
   const allTitleIdsSet = new Set<string>();
   for (const w of watchRows) {
     let set = userWatchedTitles.get(w.userId);
@@ -384,6 +588,15 @@ async function searchMembersBatched(params: {
     }
     set.add(w.titleId);
     allTitleIdsSet.add(w.titleId);
+
+    if (w.isFavorite) {
+      let favSet = userFavTitles.get(w.userId);
+      if (!favSet) {
+        favSet = new Set();
+        userFavTitles.set(w.userId, favSet);
+      }
+      favSet.add(w.titleId);
+    }
   }
 
   const userRatingsMap = new Map<string, Map<string, number>>();
@@ -394,9 +607,49 @@ async function searchMembersBatched(params: {
       userRatingsMap.set(r.userId, map);
     }
     map.set(r.titleId, r.score);
+    allTitleIdsSet.add(r.titleId);
   }
 
-  // Batch-load title genres + pinned favorite posters in 1 parallel roundtrip
+  // Aggregate public diary visit counts + privacy-safe public cities
+  const publicDiaryCountMap = new Map<string, number>();
+  const userCityCounts = new Map<string, Map<string, { display: string; count: number }>>();
+  const userVisitCountryMap = new Map<string, string>();
+  for (const v of diaryVisitRows) {
+    publicDiaryCountMap.set(v.userId, (publicDiaryCountMap.get(v.userId) ?? 0) + 1);
+    if (v.shareLocation) {
+      const trimmedCity = v.city?.trim();
+      if (trimmedCity) {
+        const key = trimmedCity.toLowerCase();
+        let cmap = userCityCounts.get(v.userId);
+        if (!cmap) {
+          cmap = new Map();
+          userCityCounts.set(v.userId, cmap);
+        }
+        const prev = cmap.get(key) ?? { display: trimmedCity, count: 0 };
+        prev.count += 1;
+        cmap.set(key, prev);
+      }
+      if (v.countryCode && !userVisitCountryMap.has(v.userId)) {
+        userVisitCountryMap.set(v.userId, v.countryCode.toUpperCase());
+      }
+    }
+  }
+
+  const userTopPublicCity = new Map<string, string>();
+  for (const [uid, cmap] of userCityCounts.entries()) {
+    const top = [...cmap.values()].sort((a, b) => b.count - a.count)[0];
+    if (top) userTopPublicCity.set(uid, top.display);
+  }
+
+  const userCountryMap = new Map<string, string>();
+  for (const pref of preferenceRows) {
+    if (pref.countryCode) userCountryMap.set(pref.userId, pref.countryCode.toUpperCase());
+  }
+  for (const [uid, cc] of userVisitCountryMap.entries()) {
+    if (!userCountryMap.has(uid)) userCountryMap.set(uid, cc);
+  }
+
+  // Batch-load title genres + pinned favorite posters + Upstash Taste Vectors in ONE parallel roundtrip!
   const pinnedTitleIdsSet = new Set<string>();
   for (const c of candidates) {
     if (!c.isPrivate || c.userId === viewerUserId) {
@@ -406,7 +659,44 @@ async function searchMembersBatched(params: {
     }
   }
 
-  const [titleGenreRows, pinnedPosterRows] = await Promise.all([
+  const viewerTitleIds = viewerUserId
+    ? (userWatchedTitles.get(viewerUserId) ?? new Set<string>())
+    : new Set<string>();
+  const viewerFavIds = viewerUserId
+    ? (userFavTitles.get(viewerUserId) ?? new Set<string>())
+    : new Set<string>();
+  const viewerRatings = viewerUserId
+    ? (userRatingsMap.get(viewerUserId) ?? new Map<string, number>())
+    : new Map<string, number>();
+
+  // Prepare batched Upstash vector IDs only when signed in with watch/rating history
+  const topVectorIdsByUser = new Map<string, string[]>();
+  const vectorIdsToFetch = new Set<string>();
+  const canUseVectors =
+    Boolean(vectorStore?.fetchVectors) &&
+    Boolean(viewerUserId) &&
+    (viewerTitleIds.size > 0 || viewerRatings.size > 0);
+
+  if (canUseVectors && viewerUserId) {
+    const vTop = pickTopVectorIdsForUser(viewerTitleIds, viewerFavIds, viewerRatings);
+    topVectorIdsByUser.set(viewerUserId, vTop);
+    for (const id of vTop) vectorIdsToFetch.add(id);
+
+    for (const c of candidates) {
+      if (c.userId === viewerUserId || c.isPrivate) continue;
+      const wSet = userWatchedTitles.get(c.userId) ?? new Set<string>();
+      const fSet = userFavTitles.get(c.userId) ?? new Set<string>();
+      const rMap = userRatingsMap.get(c.userId) ?? new Map<string, number>();
+      if (wSet.size === 0 && rMap.size === 0) continue;
+      const cTop = pickTopVectorIdsForUser(wSet, fSet, rMap);
+      topVectorIdsByUser.set(c.userId, cTop);
+      for (const id of cTop) {
+        if (vectorIdsToFetch.size < 140) vectorIdsToFetch.add(id);
+      }
+    }
+  }
+
+  const [titleGenreRows, pinnedPosterRows, vectorMap] = await Promise.all([
     allTitleIdsSet.size > 0
       ? prisma.titleGenre.findMany({
           where: { titleId: { in: [...allTitleIdsSet] } },
@@ -419,6 +709,11 @@ async function searchMembersBatched(params: {
           select: { titleId: true, sourceUrl: true },
         })
       : Promise.resolve([]),
+    canUseVectors && vectorStore?.fetchVectors && vectorIdsToFetch.size > 0
+      ? vectorStore
+          .fetchVectors([...vectorIdsToFetch])
+          .catch(() => new Map<string, number[]>())
+      : Promise.resolve(new Map<string, number[]>()),
   ]);
 
   const genresByTitle = new Map<string, Array<{ slug: string; name: string }>>();
@@ -438,13 +733,7 @@ async function searchMembersBatched(params: {
     }
   }
 
-  // Build viewer genre map once
-  const viewerTitleIds = viewerUserId
-    ? (userWatchedTitles.get(viewerUserId) ?? new Set<string>())
-    : new Set<string>();
-  const viewerRatings = viewerUserId
-    ? (userRatingsMap.get(viewerUserId) ?? new Map<string, number>())
-    : new Map<string, number>();
+  // Build viewer genre map & mean unit Taste Vector once
   const viewerGenres = new Map<string, number>();
   for (const tid of viewerTitleIds) {
     for (const g of genresByTitle.get(tid) ?? []) {
@@ -452,16 +741,41 @@ async function searchMembersBatched(params: {
     }
   }
 
-  // 4. Assemble rich member cards + filter + rank
-  const enriched: Array<{ item: MemberSearchResultItem; relevance: number }> = [];
+  const viewerVector =
+    viewerUserId && vectorMap.size > 0
+      ? meanUnitVector(
+          (topVectorIdsByUser.get(viewerUserId) ?? [])
+            .map((id) => vectorMap.get(id))
+            .filter((v): v is number[] => Array.isArray(v)),
+        )
+      : null;
+
+  const viewerCountryCode =
+    countryFilter?.toUpperCase() ?? (viewerUserId ? (userCountryMap.get(viewerUserId) ?? null) : null);
+  const viewerPublicCity =
+    cityFilter?.trim() || (viewerUserId ? (userTopPublicCity.get(viewerUserId) ?? null) : null);
+  const viewerCityLower = viewerPublicCity?.toLowerCase() ?? null;
+
+  // 4. Assemble rich member records + apply filters + rank
+  const enriched: Array<{
+    item: MemberSearchResultItem;
+    sharedLovedTitleIds: string[];
+    relevance: number;
+  }> = [];
 
   for (const c of candidates) {
     const isSelf = viewerUserId === c.userId;
+    if ((excludeSelf || lens === "twins") && isSelf) continue;
+
     const hideDetails = c.isPrivate && !isSelf;
+    if (lens === "twins" && hideDetails) continue;
 
     const watchedSet = hideDetails
       ? new Set<string>()
       : (userWatchedTitles.get(c.userId) ?? new Set<string>());
+    const favSet = hideDetails
+      ? new Set<string>()
+      : (userFavTitles.get(c.userId) ?? new Set<string>());
     const ratings = hideDetails
       ? new Map<string, number>()
       : (userRatingsMap.get(c.userId) ?? new Map<string, number>());
@@ -490,30 +804,76 @@ async function searchMembersBatched(params: {
       isSelf,
     });
 
+    const targetVector =
+      !hideDetails && !isSelf && vectorMap.size > 0
+        ? meanUnitVector(
+            (topVectorIdsByUser.get(c.userId) ?? [])
+              .map((id) => vectorMap.get(id))
+              .filter((v): v is number[] => Array.isArray(v)),
+          )
+        : null;
+
     const match =
       viewerUserId && !isSelf && !hideDetails
-        ? computeFastTasteMatch({
+        ? computeTasteTwinMatch({
             viewerTitleIds,
+            viewerFavIds,
             viewerRatings,
             viewerGenres,
+            viewerVector,
             targetTitleIds: watchedSet,
+            targetFavIds: favSet,
             targetRatings: ratings,
             targetGenres: genreSlugCounts,
+            targetVector,
           })
-        : { scorePct: null, sharedCount: 0 };
+        : {
+            scorePct: null,
+            verdict: null,
+            vectorPowered: false,
+            sharedCount: 0,
+            sharedLovedTitleIds: [],
+          };
+
+    // Privacy-safe city & country signals
+    const memberCountry = hideDetails ? null : (userCountryMap.get(c.userId) ?? null);
+    const memberPublicCity =
+      hideDetails || c.showPassportPublicly === false
+        ? null
+        : (userTopPublicCity.get(c.userId) ?? null);
+    const isSameCountry = Boolean(
+      viewerCountryCode && memberCountry && memberCountry === viewerCountryCode,
+    );
+    const isSameCity = Boolean(
+      viewerCityLower && memberPublicCity && memberPublicCity.toLowerCase() === viewerCityLower,
+    );
+
+    const reviewStats = hideDetails ? { count: 0, helpful: 0 } : (reviewsMap.get(c.userId) ?? { count: 0, helpful: 0 });
+    const publicDiaryVisitsCount =
+      hideDetails || c.showPassportPublicly === false ? 0 : (publicDiaryCountMap.get(c.userId) ?? 0);
+
+    // Filter by lens
+    if (lens === "local") {
+      if (viewerCityLower && cityFilter) {
+        if (!isSameCity) continue;
+      } else if (viewerCountryCode) {
+        if (!isSameCity && !isSameCountry) continue;
+      }
+    }
 
     // Filter by archetype pill if provided
     if (archetype && persona.category !== archetype) {
       continue;
     }
 
-    // Score text relevance (also matches archetype / topGenres!)
+    // Score text relevance (also matches archetype, topGenres, or publicCity!)
     let relevance = 0;
     if (qLower) {
       const uLower = c.username.toLowerCase();
       const dLower = c.displayName.toLowerCase();
       const bLower = (c.bio ?? "").toLowerCase();
       const aLower = persona.archetype.toLowerCase();
+      const cityLower = (memberPublicCity ?? "").toLowerCase();
       const gJoined = sortedGenres
         .slice(0, 4)
         .map((g) => g.name.toLowerCase())
@@ -524,6 +884,7 @@ async function searchMembersBatched(params: {
       else if (dLower.startsWith(qLower)) relevance = 75;
       else if (uLower.includes(qLower)) relevance = 65;
       else if (dLower.includes(qLower)) relevance = 55;
+      else if (cityLower && cityLower.includes(qLower)) relevance = 50;
       else if (aLower.includes(qLower) || persona.category.includes(qLower)) relevance = 45;
       else if (gJoined.includes(qLower)) relevance = 40;
       else if (bLower.includes(qLower)) relevance = 35;
@@ -539,6 +900,7 @@ async function searchMembersBatched(params: {
 
     enriched.push({
       relevance,
+      sharedLovedTitleIds: match.sharedLovedTitleIds,
       item: {
         userId: c.userId,
         username: c.username,
@@ -553,9 +915,18 @@ async function searchMembersBatched(params: {
         topGenres: sortedGenres.slice(0, 3).map((g) => g.name),
         followersCount: followersMap.get(c.userId) ?? 0,
         watchedCount: watchedSet.size,
-        reviewsCount: hideDetails ? 0 : (reviewsMap.get(c.userId) ?? 0),
+        reviewsCount: reviewStats.count,
+        reviewHelpfulVotes: reviewStats.helpful,
+        publicDiaryVisitsCount,
+        countryCode: memberCountry,
+        publicCity: memberPublicCity,
+        isSameCountry,
+        isSameCity,
         tasteMatchPct: match.scorePct,
+        matchVerdict: match.verdict,
+        matchVectorPowered: match.vectorPowered,
         sharedTitlesCount: match.sharedCount,
+        sharedFavorites: [], // Hydrated in 1 batched query for returned page only!
         viewerIsFollowing: followingSet.has(c.userId),
         isSelf,
         pinnedPosters,
@@ -567,12 +938,48 @@ async function searchMembersBatched(params: {
   const effectiveSort = params.sort ?? (viewerUserId ? "match" : "popular");
 
   enriched.sort((a, b) => {
-    // Text match relevance always wins when actively searching
     if (qLower && b.relevance !== a.relevance) {
       return b.relevance - a.relevance;
     }
+
+    // Lens-specific ranking priorities
+    if (lens === "twins") {
+      const aMatch = a.item.tasteMatchPct ?? -1;
+      const bMatch = b.item.tasteMatchPct ?? -1;
+      if (bMatch !== aMatch) return bMatch - aMatch;
+      if (b.item.sharedTitlesCount !== a.item.sharedTitlesCount) {
+        return b.item.sharedTitlesCount - a.item.sharedTitlesCount;
+      }
+      return b.item.watchedCount - a.item.watchedCount;
+    }
+
+    if (lens === "reviewers") {
+      if (b.item.reviewsCount !== a.item.reviewsCount) {
+        return b.item.reviewsCount - a.item.reviewsCount;
+      }
+      if (b.item.reviewHelpfulVotes !== a.item.reviewHelpfulVotes) {
+        return b.item.reviewHelpfulVotes - a.item.reviewHelpfulVotes;
+      }
+      return b.item.followersCount - a.item.followersCount;
+    }
+
+    if (lens === "diary") {
+      if (b.item.publicDiaryVisitsCount !== a.item.publicDiaryVisitsCount) {
+        return b.item.publicDiaryVisitsCount - a.item.publicDiaryVisitsCount;
+      }
+      return b.item.watchedCount - a.item.watchedCount;
+    }
+
+    if (lens === "local") {
+      if (a.item.isSameCity !== b.item.isSameCity) return a.item.isSameCity ? -1 : 1;
+      if (a.item.isSameCountry !== b.item.isSameCountry) return a.item.isSameCountry ? -1 : 1;
+      const aMatch = a.item.tasteMatchPct ?? 0;
+      const bMatch = b.item.tasteMatchPct ?? 0;
+      if (bMatch !== aMatch) return bMatch - aMatch;
+      return b.item.followersCount - a.item.followersCount;
+    }
+
     if (effectiveSort === "match") {
-      // Keep non-self taste matches ahead of null matches
       const aMatch = a.item.tasteMatchPct ?? (a.item.isSelf ? -1 : 0);
       const bMatch = b.item.tasteMatchPct ?? (b.item.isSelf ? -1 : 0);
       if (bMatch !== aMatch) return bMatch - aMatch;
@@ -588,27 +995,75 @@ async function searchMembersBatched(params: {
       return b.item.watchedCount - a.item.watchedCount;
     }
     if (effectiveSort === "active") {
-      if (b.item.watchedCount !== a.item.watchedCount) {
-        return b.item.watchedCount - a.item.watchedCount;
-      }
+      const aActivity = a.item.watchedCount + a.item.publicDiaryVisitsCount * 3 + a.item.reviewsCount * 4;
+      const bActivity = b.item.watchedCount + b.item.publicDiaryVisitsCount * 3 + b.item.reviewsCount * 4;
+      if (bActivity !== aActivity) return bActivity - aActivity;
       return b.item.reviewsCount - a.item.reviewsCount;
     }
-    // newest
     return b.item.createdAt.localeCompare(a.item.createdAt);
   });
 
   const totalCount = enriched.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / limit));
   const start = (page - 1) * limit;
-  const items = enriched.slice(start, start + limit).map((e) => e.item);
+  const pageSlice = enriched.slice(start, start + limit);
+
+  // 5. Hydrate shared favorite titles ("You both love Interstellar, Dune & Loki") in 1 batched query for returned page only!
+  const sharedTitleIdsNeeded = new Set<string>();
+  for (const entry of pageSlice) {
+    for (const tid of entry.sharedLovedTitleIds) sharedTitleIdsNeeded.add(tid);
+  }
+
+  if (sharedTitleIdsNeeded.size > 0) {
+    const ids = [...sharedTitleIdsNeeded];
+    const [titleRows, sharedPosterRows] = await Promise.all([
+      prisma.title.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, canonicalTitle: true },
+      }),
+      prisma.mediaAsset.findMany({
+        where: { titleId: { in: ids }, kind: "POSTER" },
+        select: { titleId: true, sourceUrl: true },
+      }),
+    ]);
+
+    const titleNameMap = new Map(titleRows.map((t) => [t.id, t.canonicalTitle]));
+    const sharedPosterMap = new Map<string, string>();
+    for (const p of sharedPosterRows) {
+      if (p.titleId && !sharedPosterMap.has(p.titleId)) {
+        sharedPosterMap.set(p.titleId, p.sourceUrl);
+      }
+    }
+
+    for (const entry of pageSlice) {
+      entry.item.sharedFavorites = entry.sharedLovedTitleIds
+        .map((tid) => {
+          const canonicalTitle = titleNameMap.get(tid);
+          if (!canonicalTitle) return null;
+          return {
+            titleId: tid,
+            canonicalTitle,
+            posterUrl: sharedPosterMap.get(tid) ?? posterByTitle.get(tid) ?? null,
+          };
+        })
+        .filter((x): x is SharedFavoriteTitleDto => Boolean(x));
+    }
+  }
 
   return {
-    items,
+    items: pageSlice.map((e) => e.item),
     totalCount,
     page,
     pageSize: limit,
     totalPages,
     availableArchetypes: ARCHETYPE_OPTIONS,
+    viewerContext: {
+      viewerWatchedCount: viewerTitleIds.size,
+      viewerRatedCount: viewerRatings.size,
+      viewerCountryCode,
+      viewerPublicCity,
+      vectorPowered: Boolean(viewerVector),
+    },
   };
 }
 
@@ -616,7 +1071,56 @@ export function createSearchRouter(deps: SearchRouterDeps): Router {
   const router = Router();
 
   // ========================================================
-  // Dedicated CineBridge Members Directory & Search
+  // Dedicated "Your Taste Twins" Discovery Endpoint (Upstash Taste Vectors + Shared Favorites)
+  // ========================================================
+  router.get("/v1/search/taste-twins", deps.optionalAuth, async (req, res, next) => {
+    try {
+      const { limit, country } = TasteTwinsQuerySchema.parse(req.query);
+      if (!deps.prisma) {
+        res.status(200).json({
+          twins: [],
+          viewerContext: {
+            isSignedIn: Boolean(req.principal),
+            watchedCount: 0,
+            ratedCount: 0,
+            countryCode: country?.toUpperCase() ?? null,
+            publicCity: null,
+            vectorPowered: false,
+          },
+        });
+        return;
+      }
+
+      const result = await searchMembersBatched({
+        prisma: deps.prisma,
+        vectorStore: deps.vectorStore,
+        viewerUserId: req.principal?.userId ?? null,
+        lens: req.principal ? "twins" : "all",
+        countryFilter: country,
+        sort: req.principal ? "match" : "popular",
+        page: 1,
+        limit,
+        excludeSelf: true,
+      });
+
+      res.status(200).json({
+        twins: result.items,
+        viewerContext: {
+          isSignedIn: Boolean(req.principal),
+          watchedCount: result.viewerContext.viewerWatchedCount,
+          ratedCount: result.viewerContext.viewerRatedCount,
+          countryCode: result.viewerContext.viewerCountryCode,
+          publicCity: result.viewerContext.viewerPublicCity,
+          vectorPowered: result.viewerContext.vectorPowered,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ========================================================
+  // Dedicated CineBridge Members Directory & Find Cinephiles Search
   // ========================================================
   router.get("/v1/search/members", deps.optionalAuth, async (req, res, next) => {
     try {
@@ -629,15 +1133,26 @@ export function createSearchRouter(deps: SearchRouterDeps): Router {
           pageSize: query.limit,
           totalPages: 1,
           availableArchetypes: ARCHETYPE_OPTIONS,
+          viewerContext: {
+            viewerWatchedCount: 0,
+            viewerRatedCount: 0,
+            viewerCountryCode: query.country?.toUpperCase() ?? null,
+            viewerPublicCity: null,
+            vectorPowered: false,
+          },
         });
         return;
       }
 
       const result = await searchMembersBatched({
         prisma: deps.prisma,
+        vectorStore: deps.vectorStore,
         viewerUserId: req.principal?.userId ?? null,
         rawQuery: query.q,
         archetype: query.archetype,
+        lens: query.lens,
+        countryFilter: query.country,
+        cityFilter: query.city,
         sort: query.sort,
         page: query.page,
         limit: query.limit,
@@ -679,12 +1194,15 @@ export function createSearchRouter(deps: SearchRouterDeps): Router {
             deps.prisma
               ? searchMembersBatched({
                   prisma: deps.prisma,
+                  vectorStore: deps.vectorStore,
                   viewerUserId,
+                  lens: viewerUserId ? "twins" : "all",
                   sort: viewerUserId ? "match" : "popular",
                   page: 1,
                   limit: Math.min(limit, 5),
+                  excludeSelf: true,
                 })
-                  .then((r) => r.items.filter((m) => !m.isSelf))
+                  .then((r) => r.items)
                   .catch(() => [])
               : Promise.resolve([]),
             deps.prisma
@@ -802,6 +1320,7 @@ export function createSearchRouter(deps: SearchRouterDeps): Router {
         deps.prisma
           ? searchMembersBatched({
               prisma: deps.prisma,
+              vectorStore: deps.vectorStore,
               viewerUserId,
               rawQuery: cleanQ,
               page: 1,

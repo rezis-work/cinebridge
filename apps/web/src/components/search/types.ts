@@ -9,6 +9,14 @@ export type ArchetypeCategorySlug =
   | "documentary"
   | "eclectic";
 
+export type DiscoveryLens = "all" | "twins" | "reviewers" | "diary" | "local";
+
+export interface SharedFavoriteTitleDto {
+  titleId: string;
+  canonicalTitle: string;
+  posterUrl: string | null;
+}
+
 export interface MemberSearchItemDto {
   userId: string;
   username: string;
@@ -24,12 +32,29 @@ export interface MemberSearchItemDto {
   followersCount: number;
   watchedCount: number;
   reviewsCount: number;
+  reviewHelpfulVotes: number;
+  publicDiaryVisitsCount: number;
+  countryCode: string | null;
+  publicCity: string | null;
+  isSameCountry: boolean;
+  isSameCity: boolean;
   tasteMatchPct: number | null;
+  matchVerdict: string | null;
+  matchVectorPowered: boolean;
   sharedTitlesCount: number;
+  sharedFavorites: SharedFavoriteTitleDto[];
   viewerIsFollowing: boolean;
   isSelf: boolean;
   pinnedPosters: string[];
   createdAt: string;
+}
+
+export interface ViewerDiscoveryContextDto {
+  viewerWatchedCount: number;
+  viewerRatedCount: number;
+  viewerCountryCode: string | null;
+  viewerPublicCity: string | null;
+  vectorPowered: boolean;
 }
 
 export interface MembersDirectoryResponseDto {
@@ -39,6 +64,19 @@ export interface MembersDirectoryResponseDto {
   pageSize: number;
   totalPages: number;
   availableArchetypes: Array<{ slug: ArchetypeCategorySlug; label: string }>;
+  viewerContext?: ViewerDiscoveryContextDto;
+}
+
+export interface TasteTwinsResponseDto {
+  twins: MemberSearchItemDto[];
+  viewerContext: {
+    isSignedIn: boolean;
+    watchedCount: number;
+    ratedCount: number;
+    countryCode: string | null;
+    publicCity: string | null;
+    vectorPowered: boolean;
+  };
 }
 
 export interface UniversalTitleItemDto {

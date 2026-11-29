@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { AvatarDisplay } from "@/components/profile/profile-theme";
+import { formatSharedTitlesLine } from "@/components/search/taste-twins-spotlight";
 import { apiRequest, optimizePosterUrl } from "@/lib/api-client";
 import {
   cachedSearchRequest,
@@ -480,20 +481,28 @@ export function UniversalCommandPalette({ open, onOpenChange }: UniversalCommand
                     )}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                    <span className="truncate font-medium text-amber-200/90">
-                      {member.archetype}
-                    </span>
-                    {!member.isPrivate && (
+                    {member.sharedFavorites?.length > 0 ? (
+                      <span className="truncate font-medium text-emerald-200/90">
+                        {formatSharedTitlesLine(member.sharedFavorites)}
+                      </span>
+                    ) : (
                       <>
+                        <span className="truncate font-medium text-amber-200/90">
+                          {member.archetype}
+                        </span>
+                        {!member.isPrivate && (
+                          <>
+                            <span className="text-slate-600">·</span>
+                            <span>{member.watchedCount} watched</span>
+                          </>
+                        )}
                         <span className="text-slate-600">·</span>
-                        <span>{member.watchedCount} watched</span>
+                        <span>
+                          {member.followersCount}{" "}
+                          {member.followersCount === 1 ? "follower" : "followers"}
+                        </span>
                       </>
                     )}
-                    <span className="text-slate-600">·</span>
-                    <span>
-                      {member.followersCount}{" "}
-                      {member.followersCount === 1 ? "follower" : "followers"}
-                    </span>
                   </div>
                 </div>
               </div>
