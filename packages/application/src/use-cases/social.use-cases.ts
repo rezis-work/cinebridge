@@ -481,6 +481,32 @@ export class SocialUseCase {
       }
 
       const earnedBadges: ProfilePassportShowcase["earnedBadges"] = [];
+
+      // Check Director Completionist achievement (100% of any director's catalog filmography with 2+ films)
+      if (
+        watchedEntries.length >= 2 &&
+        this.catalogRepo.findCompletedDirectorsByWatchedTitles
+      ) {
+        try {
+          const completedDirectors =
+            await this.catalogRepo.findCompletedDirectorsByWatchedTitles(
+              watchedEntries.map((e) => e.titleId),
+            );
+          if (completedDirectors.length > 0) {
+            const names = completedDirectors.slice(0, 2).map((d) => d.canonicalName);
+            const suffix =
+              completedDirectors.length > 2 ? ` +${completedDirectors.length - 2} more` : "";
+            earnedBadges.push({
+              code: "DIRECTOR_COMPLETIONIST",
+              titleEn: "Director Completionist",
+              descriptionEn: `Watched 100% of ${names.join(" & ")}${suffix}`,
+            });
+          }
+        } catch {
+          // Non-blocking badge enrichment
+        }
+      }
+
       if (watchedEntries.length >= 1) {
         earnedBadges.push({
           code: "FIRST_FRAME",

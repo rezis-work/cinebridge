@@ -165,6 +165,9 @@ export interface CatalogRepository {
   updatePersonMetadata?(personId: string, input: UpdatePersonMetadataInput): Promise<void>;
   getTrendingTitles(params: { type?: TitleType; limit: number }): Promise<TitleSummary[]>;
   getTitleSummariesByIds?(titleIds: string[]): Promise<TitleSummary[]>;
+  findCompletedDirectorsByWatchedTitles?(
+    watchedTitleIds: string[],
+  ): Promise<Array<{ personId: string; canonicalName: string; totalTitles: number }>>;
   getTitleDetailById(titleId: string): Promise<TitleDetail | null>;
   getSeriesSeasons(titleId: string): Promise<{ seriesId: string; seasons: Season[] } | null>;
   getUpcomingEpisodes(params: {

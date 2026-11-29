@@ -493,6 +493,178 @@ export function createCatalogRouter(deps: CatalogRouterDeps): Router {
     }
   });
 
+  // ========================================================
+  // Filmography Completion Tracker & Bulk Add Unseen to Watchlist
+  // ========================================================
+  router.get(
+    "/v1/catalog/people/:id/completion",
+    deps.optionalAuth,
+    async (req, res, next) => {
+      try {
+        const id = UuidParamSchema.parse(req.params.id);
+        if (!deps.prisma) {
+          res.status(200).json({
+            signedIn: Boolean(req.principal),
+            entriesByTitleId: {},
+            allCredits: { total: 0, watched: 0, watchlisted: 0, unseen: 0, pct: 0 },
+            directing: { total: 0, watched: 0, watchlisted: 0, unseen: 0, pct: 0, isComplete: false },
+          });
+          return;
+        }
+
+        const credits = await deps.prisma.credit.findMany({
+          where: { personId: id, title: { isTombstoned: false } },
+          select: { titleId: true, department: true, roleName: true },
+        });
+
+        const allTitleIds = [...new Set(credits.map((c) => c.titleId))];
+        const directingTitleIds = [
+          ...new Set(
+            credits
+              .filter(
+                (c) =>
+                  c.department.toLowerCase() === "directing" ||
+                  c.roleName.toLowerCase() === "director",
+              )
+              .map((c) => c.titleId),
+          ),
+        ];
+
+        const entriesByTitleId: Record<
+          string,
+          { status: string; isFavorite: boolean; rating: number | null }
+        > = {};
+
+        if (req.principal && allTitleIds.length > 0) {
+          const [watchRows, ratingRows] = await Promise.all([
+            deps.prisma.watchEntry.findMany({
+              where: { userId: req.principal.userId, titleId: { in: allTitleIds } },
+              select: { titleId: true, status: true, isFavorite: true },
+            }),
+            deps.prisma.rating.findMany({
+              where: { userId: req.principal.userId, titleId: { in: allTitleIds } },
+              select: { titleId: true, score: true },
+            }),
+          ]);
+
+          const ratingByTitle = new Map(ratingRows.map((r) => [r.titleId, r.score]));
+          for (const w of watchRows) {
+            entriesByTitleId[w.titleId] = {
+              status: w.status,
+              isFavorite: w.isFavorite,
+              rating: ratingByTitle.get(w.titleId) ?? null,
+            };
+          }
+          for (const r of ratingRows) {
+            if (!entriesByTitleId[r.titleId]) {
+              entriesByTitleId[r.titleId] = {
+                status: "WATCHED",
+                isFavorite: false,
+                rating: r.score,
+              };
+            }
+          }
+        }
+
+        const summarize = (ids: string[]) => {
+          let watched = 0;
+          let watchlisted = 0;
+          for (const tid of ids) {
+            const st = entriesByTitleId[tid]?.status;
+            if (st === "WATCHED" || st === "REWATCH") watched += 1;
+            else if (st === "WATCH_LATER" || st === "WATCHING") watchlisted += 1;
+          }
+          const total = ids.length;
+          const unseen = Math.max(0, total - watched);
+          const pct = total > 0 ? Math.round((watched / total) * 100) : 0;
+          return { total, watched, watchlisted, unseen, pct };
+        };
+
+        const allSummary = summarize(allTitleIds);
+        const dirSummary = summarize(directingTitleIds);
+
+        res.status(200).json({
+          signedIn: Boolean(req.principal),
+          entriesByTitleId,
+          allCredits: allSummary,
+          directing: {
+            ...dirSummary,
+            isComplete: dirSummary.total >= 2 && dirSummary.watched === dirSummary.total,
+          },
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    "/v1/catalog/people/:id/watchlist-remaining",
+    deps.requireAuth,
+    async (req, res, next) => {
+      try {
+        const id = UuidParamSchema.parse(req.params.id);
+        const body = z
+          .object({
+            scope: z.enum(["all", "directing"]).default("all"),
+          })
+          .parse(req.body ?? {});
+
+        if (!deps.prisma) {
+          res.status(200).json({ addedCount: 0, addedTitleIds: [] });
+          return;
+        }
+
+        const credits = await deps.prisma.credit.findMany({
+          where: {
+            personId: id,
+            title: { isTombstoned: false },
+            ...(body.scope === "directing"
+              ? {
+                  OR: [
+                    { department: { equals: "Directing", mode: "insensitive" } },
+                    { roleName: { equals: "Director", mode: "insensitive" } },
+                  ],
+                }
+              : {}),
+          },
+          select: { titleId: true },
+        });
+
+        const candidateTitleIds = [...new Set(credits.map((c) => c.titleId))];
+        if (candidateTitleIds.length === 0) {
+          res.status(200).json({ addedCount: 0, addedTitleIds: [] });
+          return;
+        }
+
+        const existingEntries = await deps.prisma.watchEntry.findMany({
+          where: { userId: req.principal!.userId, titleId: { in: candidateTitleIds } },
+          select: { titleId: true },
+        });
+        const existingSet = new Set(existingEntries.map((e) => e.titleId));
+        const toAdd = candidateTitleIds.filter((tid) => !existingSet.has(tid));
+
+        if (toAdd.length > 0) {
+          await deps.prisma.watchEntry.createMany({
+            data: toAdd.map((titleId) => ({
+              userId: req.principal!.userId,
+              titleId,
+              status: "WATCH_LATER",
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        res.status(200).json({
+          addedCount: toAdd.length,
+          addedTitleIds: toAdd,
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
   router.get("/v1/catalog/titles/:id", async (req, res, next) => {
     try {
       const id = UuidParamSchema.parse(req.params.id);

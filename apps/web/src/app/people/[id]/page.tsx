@@ -6,21 +6,56 @@ import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   ArrowUpRight,
+  Bookmark,
+  BookmarkCheck,
   Calendar,
+  Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clapperboard,
   ExternalLink,
+  Eye,
   Film,
   Globe,
+  Loader2,
   MapPin,
   Newspaper,
   Sparkles,
+  Star,
+  Trophy,
   Tv,
   User,
 } from "lucide-react";
+import { useAuth } from "@/components/auth-provider";
 import { AttributionBar } from "@/components/ui";
 import { apiRequest, optimizePosterUrl } from "@/lib/api-client";
+
+interface PersonCompletionEntryDto {
+  status: string;
+  isFavorite: boolean;
+  rating: number | null;
+}
+
+interface PersonCompletionDto {
+  signedIn: boolean;
+  entriesByTitleId: Record<string, PersonCompletionEntryDto>;
+  allCredits: {
+    total: number;
+    watched: number;
+    watchlisted: number;
+    unseen: number;
+    pct: number;
+  };
+  directing: {
+    total: number;
+    watched: number;
+    watchlisted: number;
+    unseen: number;
+    pct: number;
+    isComplete: boolean;
+  };
+}
 
 interface PersonCreditDto {
   creditId: string;
@@ -107,13 +142,24 @@ function formatLongDate(iso: string | null): string | null {
 export default function PersonProfilePage() {
   const params = useParams<{ id: string }>();
   const personId = params?.id ?? "";
+  const { account } = useAuth();
 
   const [person, setPerson] = useState<PersonDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Filmography Completion Tracker state
+  const [entriesByTitleId, setEntriesByTitleId] = useState<
+    Record<string, PersonCompletionEntryDto>
+  >({});
+  const [trackerScope, setTrackerScope] = useState<"directing" | "all">("all");
+  const [bulkAdding, setBulkAdding] = useState(false);
+  const [savingTitleId, setSavingTitleId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
   const [bioExpanded, setBioExpanded] = useState(false);
   const [deptFilter, setDeptFilter] = useState<"ALL" | "Acting" | "Directing" | "CREW">("ALL");
+  const [watchFilter, setWatchFilter] = useState<"ALL" | "UNSEEN" | "SEEN" | "WATCHLIST">("ALL");
   const [mediaFilter, setMediaFilter] = useState<"ALL" | "MOVIE" | "SERIES">("ALL");
   const [sortBy, setSortBy] = useState<"newest" | "popularity" | "oldest">("newest");
 
@@ -175,6 +221,196 @@ export default function PersonProfilePage() {
     void loadPerson();
   }, [loadPerson]);
 
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  // Load user's filmography completion state for this actor/director
+  useEffect(() => {
+    if (!personId) return;
+    let active = true;
+    void apiRequest<PersonCompletionDto>(`/v1/catalog/people/${personId}/completion`)
+      .then((res) => {
+        if (!active) return;
+        setEntriesByTitleId(res.entriesByTitleId ?? {});
+        if (res.directing.total >= 2) {
+          setTrackerScope("directing");
+        } else {
+          setTrackerScope("all");
+        }
+      })
+      .catch(() => {
+        if (active) setEntriesByTitleId({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [personId, account?.user.id]);
+
+  // Compute live completion stats dynamically from person.filmography + entriesByTitleId (instant optimistic updates!)
+  const completionStats = useMemo(() => {
+    if (!person) {
+      return {
+        allIds: [] as string[],
+        directingIds: [] as string[],
+        hasDirectingScope: false,
+        activeIds: [] as string[],
+        total: 0,
+        watched: 0,
+        watchlisted: 0,
+        unseenNotWatchlisted: 0,
+        unseenTotal: 0,
+        pct: 0,
+        isDirectorCompletionist: false,
+        isComplete: false,
+      };
+    }
+
+    const allIds = [...new Set(person.filmography.map((c) => c.title.id))];
+    const directingIds = [
+      ...new Set(
+        person.filmography
+          .filter(
+            (c) =>
+              c.department.toLowerCase() === "directing" ||
+              c.roleName.toLowerCase() === "director",
+          )
+          .map((c) => c.title.id),
+      ),
+    ];
+
+    const hasDirectingScope = directingIds.length >= 2;
+    const activeIds =
+      hasDirectingScope && trackerScope === "directing" ? directingIds : allIds;
+
+    let watched = 0;
+    let watchlisted = 0;
+    let unseenNotWatchlisted = 0;
+    for (const tid of activeIds) {
+      const st = entriesByTitleId[tid]?.status;
+      if (st === "WATCHED" || st === "REWATCH") {
+        watched += 1;
+      } else if (st === "WATCH_LATER" || st === "WATCHING") {
+        watchlisted += 1;
+      } else {
+        unseenNotWatchlisted += 1;
+      }
+    }
+
+    let dirWatched = 0;
+    for (const tid of directingIds) {
+      const st = entriesByTitleId[tid]?.status;
+      if (st === "WATCHED" || st === "REWATCH") dirWatched += 1;
+    }
+
+    const total = activeIds.length;
+    const unseenTotal = Math.max(0, total - watched);
+    const pct = total > 0 ? Math.round((watched / total) * 100) : 0;
+    const isDirectorCompletionist =
+      directingIds.length >= 2 && dirWatched === directingIds.length;
+    const isComplete = total > 0 && watched === total;
+
+    return {
+      allIds,
+      directingIds,
+      hasDirectingScope,
+      activeIds,
+      total,
+      watched,
+      watchlisted,
+      unseenNotWatchlisted,
+      unseenTotal,
+      pct,
+      isDirectorCompletionist,
+      isComplete,
+    };
+  }, [person, entriesByTitleId, trackerScope]);
+
+  const handleBulkAddRemaining = async () => {
+    if (!account || !personId || bulkAdding || completionStats.unseenNotWatchlisted === 0) return;
+    setBulkAdding(true);
+    try {
+      const scope =
+        completionStats.hasDirectingScope && trackerScope === "directing" ? "directing" : "all";
+      const res = await apiRequest<{ addedCount: number; addedTitleIds: string[] }>(
+        `/v1/catalog/people/${personId}/watchlist-remaining`,
+        {
+          method: "POST",
+          body: JSON.stringify({ scope }),
+        },
+      );
+
+      if (res.addedTitleIds.length > 0) {
+        setEntriesByTitleId((prev) => {
+          const next = { ...prev };
+          for (const tid of res.addedTitleIds) {
+            next[tid] = { status: "WATCH_LATER", isFavorite: false, rating: null };
+          }
+          return next;
+        });
+        showToast(
+          `Added ${res.addedCount} unseen ${res.addedCount === 1 ? "title" : "titles"} to your Watchlist!`,
+        );
+      } else {
+        showToast("All remaining unseen titles are already in your Watchlist!");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not add remaining titles");
+    } finally {
+      setBulkAdding(false);
+    }
+  };
+
+  const handleQuickStatus = async (
+    e: React.MouseEvent,
+    titleId: string,
+    targetStatus: "WATCHED" | "WATCH_LATER",
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!account || savingTitleId === titleId) return;
+
+    const current = entriesByTitleId[titleId];
+    const isAlreadyTarget =
+      targetStatus === "WATCHED"
+        ? current?.status === "WATCHED" || current?.status === "REWATCH"
+        : current?.status === "WATCH_LATER";
+
+    setSavingTitleId(titleId);
+    try {
+      if (isAlreadyTarget) {
+        await apiRequest(`/v1/me/watch-history/${titleId}`, { method: "DELETE" });
+        setEntriesByTitleId((prev) => {
+          const next = { ...prev };
+          delete next[titleId];
+          return next;
+        });
+        showToast(targetStatus === "WATCHED" ? "Marked as unseen" : "Removed from Watchlist");
+      } else {
+        await apiRequest(`/v1/me/watch-history/${titleId}`, {
+          method: "PUT",
+          body: JSON.stringify({ status: targetStatus }),
+        });
+        setEntriesByTitleId((prev) => ({
+          ...prev,
+          [titleId]: {
+            status: targetStatus,
+            isFavorite: prev[titleId]?.isFavorite ?? false,
+            rating: prev[titleId]?.rating ?? null,
+          },
+        }));
+        showToast(targetStatus === "WATCHED" ? "Marked as Seen ✓" : "Added to Watchlist");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not update status");
+    } finally {
+      setSavingTitleId(null);
+    }
+  };
+
   const knownFor = useMemo(() => {
     if (!person) return [];
     const byTitle = new Map<string, PersonCreditDto>();
@@ -210,6 +446,16 @@ export default function PersonProfilePage() {
     if (mediaFilter !== "ALL") {
       list = list.filter((c) => c.title.type === mediaFilter);
     }
+    if (watchFilter !== "ALL") {
+      list = list.filter((c) => {
+        const st = entriesByTitleId[c.title.id]?.status;
+        const isSeen = st === "WATCHED" || st === "REWATCH";
+        const isWl = st === "WATCH_LATER" || st === "WATCHING";
+        if (watchFilter === "SEEN") return isSeen;
+        if (watchFilter === "WATCHLIST") return isWl;
+        return !isSeen;
+      });
+    }
 
     list.sort((a, b) => {
       if (sortBy === "popularity") return b.title.popularityScore - a.title.popularityScore;
@@ -219,7 +465,7 @@ export default function PersonProfilePage() {
       return (b.title.releaseYear ?? -1) - (a.title.releaseYear ?? -1);
     });
     return list;
-  }, [person, deptFilter, mediaFilter, sortBy]);
+  }, [person, deptFilter, watchFilter, entriesByTitleId, mediaFilter, sortBy]);
 
   const extraExternalCredits = useMemo(() => {
     if (!person) return [];
@@ -291,6 +537,18 @@ export default function PersonProfilePage() {
 
   return (
     <div className="space-y-8 pb-12">
+      {/* Toast Feedback */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/45 bg-[#121726] px-4 py-2.5 text-xs font-bold text-amber-100 shadow-2xl"
+        >
+          <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+          {toast}
+        </div>
+      )}
+
       {/* Top Back Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
@@ -489,6 +747,194 @@ export default function PersonProfilePage() {
         </div>
       </section>
 
+      {/* FILMOGRAPHY COMPLETION TRACKER */}
+      {completionStats.total > 0 && (
+        <section
+          aria-label="Filmography completion tracker"
+          className={`relative overflow-hidden rounded-3xl border p-5 shadow-xl sm:p-6 ${
+            completionStats.isComplete
+              ? "border-amber-400/50 bg-gradient-to-br from-[#231b0b] via-[#131520] to-[#0a0d15]"
+              : "border-white/[0.1] bg-gradient-to-br from-[#111828] via-[#0e121c] to-[#080b12]"
+          }`}
+        >
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {completionStats.isDirectorCompletionist ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/60 bg-amber-400/25 px-3 py-1 text-xs font-extrabold text-amber-100">
+                    <Trophy className="h-3.5 w-3.5 text-amber-300" />
+                    Director Completionist Unlocked!
+                  </span>
+                ) : completionStats.isComplete ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/50 bg-emerald-400/20 px-3 py-1 text-xs font-extrabold text-emerald-100">
+                    <Trophy className="h-3.5 w-3.5 text-emerald-300" />
+                    100% Filmography Complete!
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-400/12 px-3 py-0.5 text-[11px] font-bold text-emerald-200">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Filmography Completion Tracker
+                  </span>
+                )}
+
+                {completionStats.hasDirectingScope && (
+                  <div className="inline-flex rounded-full border border-white/10 bg-[#07090f] p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setTrackerScope("directing")}
+                      className={`rounded-full px-2.5 py-0.5 font-bold transition ${
+                        trackerScope === "directing"
+                          ? "bg-amber-400 text-slate-950"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      Directed ({completionStats.directingIds.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTrackerScope("all")}
+                      className={`rounded-full px-2.5 py-0.5 font-bold transition ${
+                        trackerScope === "all"
+                          ? "bg-amber-400 text-slate-950"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      All Credits ({completionStats.allIds.length})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <h2 className="text-lg font-extrabold tracking-tight text-white sm:text-xl">
+                {account ? (
+                  <>
+                    You&apos;ve seen{" "}
+                    <span className="text-amber-300">
+                      {completionStats.watched} / {completionStats.total}
+                    </span>{" "}
+                    {person.canonicalName}{" "}
+                    {completionStats.hasDirectingScope && trackerScope === "directing"
+                      ? "directed films"
+                      : "films & series"}{" "}
+                    <span className="text-emerald-300">({completionStats.pct}%)</span>
+                  </>
+                ) : (
+                  <>
+                    Track your {person.canonicalName} completion ({completionStats.total} catalog{" "}
+                    {completionStats.total === 1 ? "title" : "titles"})
+                  </>
+                )}
+              </h2>
+
+              {completionStats.isDirectorCompletionist && account ? (
+                <p className="text-xs text-amber-200/90">
+                  Your golden <strong>Director Completionist</strong> trophy is now live on your{" "}
+                  <Link
+                    href={`/u/${encodeURIComponent(account.profile.username)}`}
+                    className="font-bold underline hover:text-white"
+                  >
+                    Cinema Passport Trophy Shelf
+                  </Link>
+                  !
+                </p>
+              ) : completionStats.hasDirectingScope ? (
+                <p className="text-xs text-slate-400">
+                  Watch 100% of {person.canonicalName}&apos;s catalog directed films to unlock the{" "}
+                  <strong className="text-amber-200">Director Completionist</strong> badge on your
+                  Cinema Passport.
+                </p>
+              ) : null}
+            </div>
+
+            {/* Right Action CTA */}
+            <div className="flex flex-wrap items-center gap-2">
+              {!account ? (
+                <Link
+                  href="/login"
+                  className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-amber-300 to-orange-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-md transition hover:brightness-105"
+                >
+                  Sign in to Track Progress
+                </Link>
+              ) : completionStats.unseenNotWatchlisted > 0 ? (
+                <button
+                  type="button"
+                  disabled={bulkAdding}
+                  onClick={() => void handleBulkAddRemaining()}
+                  className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-amber-300 to-orange-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
+                >
+                  {bulkAdding ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Bookmark className="h-3.5 w-3.5" />
+                  )}
+                  Add Remaining ({completionStats.unseenNotWatchlisted}) to Watchlist
+                </button>
+              ) : completionStats.isComplete && account ? (
+                <Link
+                  href={`/u/${encodeURIComponent(account.profile.username)}`}
+                  className="inline-flex items-center gap-1.5 rounded-2xl border border-amber-300/50 bg-amber-400/20 px-4 py-2.5 text-xs font-extrabold text-amber-100 transition hover:bg-amber-400/30"
+                >
+                  <Trophy className="h-3.5 w-3.5 text-amber-300" />
+                  View Cinema Passport
+                </Link>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-2xl border border-emerald-400/35 bg-emerald-400/12 px-3.5 py-2 text-xs font-bold text-emerald-200">
+                  <BookmarkCheck className="h-3.5 w-3.5" />
+                  All {completionStats.unseenTotal} unseen titles in Watchlist
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Animated Completion Progress Bar */}
+          {account && (
+            <div className="mt-4 space-y-2">
+              <div className="relative h-3 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  style={{ width: `${completionStats.pct}%` }}
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    completionStats.isComplete
+                      ? "bg-gradient-to-r from-amber-300 via-yellow-300 to-orange-400"
+                      : "bg-gradient-to-r from-emerald-400 via-teal-300 to-amber-300"
+                  }`}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                    <Check className="h-3.5 w-3.5" />
+                    {completionStats.watched} Seen
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-amber-200">
+                    <BookmarkCheck className="h-3.5 w-3.5" />
+                    {completionStats.watchlisted} Watchlist
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-slate-400">
+                    <Eye className="h-3.5 w-3.5" />
+                    {completionStats.unseenTotal} Unseen
+                  </span>
+                </div>
+
+                {completionStats.unseenTotal > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setWatchFilter((cur) => (cur === "UNSEEN" ? "ALL" : "UNSEEN"))
+                    }
+                    className="font-bold text-amber-300 transition hover:text-amber-200"
+                  >
+                    {watchFilter === "UNSEEN"
+                      ? "Showing unseen only · Show all"
+                      : `Highlight ${completionStats.unseenTotal} unseen below →`}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* KNOWN FOR POSTER SHOWCASE */}
       {knownFor.length > 0 && (
         <section className="space-y-4">
@@ -498,46 +944,82 @@ export default function PersonProfilePage() {
           </div>
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            {knownFor.map((credit) => (
-              <Link
-                key={credit.creditId}
-                href={`/titles/${credit.title.id}`}
-                className="group overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0e121c] transition hover:-translate-y-1 hover:border-amber-400/50 hover:shadow-xl hover:shadow-amber-500/10"
-              >
-                <div className="relative aspect-[2/3] w-full overflow-hidden bg-slate-900">
-                  {credit.title.posterUrl ? (
-                    <img
-                      src={optimizePosterUrl(credit.title.posterUrl, "w342") ?? credit.title.posterUrl}
-                      alt={credit.title.canonicalTitle}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-slate-600">
-                      {credit.title.type === "SERIES" ? (
-                        <Tv className="h-8 w-8" />
-                      ) : (
-                        <Film className="h-8 w-8" />
-                      )}
-                    </div>
-                  )}
-                  {credit.title.releaseYear && (
-                    <span className="absolute left-2 top-2 rounded-full bg-[#06070b]/85 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
-                      {credit.title.releaseYear}
-                    </span>
-                  )}
-                </div>
-                <div className="p-3">
-                  <p className="line-clamp-1 text-xs font-bold text-white group-hover:text-amber-300">
-                    {credit.title.canonicalTitle}
-                  </p>
-                  <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
-                    {credit.characterName ? `as ${credit.characterName}` : credit.roleName}
-                  </p>
-                </div>
-              </Link>
-            ))}
+            {knownFor.map((credit) => {
+              const entry = entriesByTitleId[credit.title.id];
+              const isSeen = entry?.status === "WATCHED" || entry?.status === "REWATCH";
+              const isWl = entry?.status === "WATCH_LATER" || entry?.status === "WATCHING";
+              return (
+                <Link
+                  key={credit.creditId}
+                  href={`/titles/${credit.title.id}`}
+                  className={`group overflow-hidden rounded-2xl border bg-[#0e121c] transition hover:-translate-y-1 hover:shadow-xl hover:shadow-amber-500/10 ${
+                    isSeen
+                      ? "border-emerald-400/40 hover:border-emerald-300"
+                      : isWl
+                        ? "border-amber-400/35 hover:border-amber-300"
+                        : "border-white/[0.08] hover:border-amber-400/50"
+                  }`}
+                >
+                  <div className="relative aspect-[2/3] w-full overflow-hidden bg-slate-900">
+                    {credit.title.posterUrl ? (
+                      <img
+                        src={optimizePosterUrl(credit.title.posterUrl, "w342") ?? credit.title.posterUrl}
+                        alt={credit.title.canonicalTitle}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-slate-600">
+                        {credit.title.type === "SERIES" ? (
+                          <Tv className="h-8 w-8" />
+                        ) : (
+                          <Film className="h-8 w-8" />
+                        )}
+                      </div>
+                    )}
+                    {credit.title.releaseYear && (
+                      <span className="absolute left-2 top-2 rounded-full bg-[#06070b]/85 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
+                        {credit.title.releaseYear}
+                      </span>
+                    )}
+                    {account && (
+                      <span
+                        className={`absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold shadow ${
+                          isSeen
+                            ? "bg-emerald-500/90 text-slate-950"
+                            : isWl
+                              ? "bg-amber-400/90 text-slate-950"
+                              : "border border-white/20 bg-black/75 text-slate-200"
+                        }`}
+                      >
+                        {isSeen ? (
+                          <>
+                            <Check className="h-2.5 w-2.5 stroke-[3]" />
+                            {entry?.rating ? `${entry.rating}★` : "Seen"}
+                          </>
+                        ) : isWl ? (
+                          <>
+                            <BookmarkCheck className="h-2.5 w-2.5" />
+                            Saved
+                          </>
+                        ) : (
+                          "Unseen"
+                        )}
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-3">
+                    <p className="line-clamp-1 text-xs font-bold text-white group-hover:text-amber-300">
+                      {credit.title.canonicalTitle}
+                    </p>
+                    <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
+                      {credit.characterName ? `as ${credit.characterName}` : credit.roleName}
+                    </p>
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         </section>
       )}
@@ -555,6 +1037,33 @@ export default function PersonProfilePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Watch Status Filter (when signed in) */}
+            {account && (
+              <div className="inline-flex rounded-xl border border-white/10 bg-[#07090f] p-0.5 text-xs">
+                {(
+                  [
+                    { id: "ALL", label: "All" },
+                    { id: "UNSEEN", label: "Unseen" },
+                    { id: "SEEN", label: "Seen" },
+                    { id: "WATCHLIST", label: "Watchlist" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setWatchFilter(tab.id)}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      watchFilter === tab.id
+                        ? "bg-emerald-400 font-semibold text-slate-950"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Department Filter */}
             <div className="inline-flex rounded-xl border border-white/10 bg-[#07090f] p-0.5 text-xs">
               {(
@@ -612,63 +1121,135 @@ export default function PersonProfilePage() {
           </p>
         ) : (
           <div className="divide-y divide-white/[0.06]">
-            {filteredFilmography.map((credit) => (
-              <Link
-                key={credit.creditId}
-                href={`/titles/${credit.title.id}`}
-                className="group flex items-center gap-4 py-3.5 transition hover:bg-white/[0.02] px-2 rounded-xl"
-              >
-                <span className="w-12 shrink-0 font-mono text-xs font-bold text-amber-300">
-                  {credit.title.releaseYear ?? "TBA"}
-                </span>
+            {filteredFilmography.map((credit) => {
+              const entry = entriesByTitleId[credit.title.id];
+              const isSeen = entry?.status === "WATCHED" || entry?.status === "REWATCH";
+              const isWl = entry?.status === "WATCH_LATER" || entry?.status === "WATCHING";
+              const isBusy = savingTitleId === credit.title.id;
 
-                <div className="aspect-[2/3] w-11 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-slate-900">
-                  {credit.title.posterUrl ? (
-                    <img
-                      src={optimizePosterUrl(credit.title.posterUrl, "w185") ?? credit.title.posterUrl}
-                      alt={credit.title.canonicalTitle}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-slate-600">
-                      <Film className="h-4 w-4" />
+              return (
+                <div
+                  key={credit.creditId}
+                  className={`group flex flex-wrap items-center gap-3 rounded-xl px-2.5 py-3.5 transition sm:flex-nowrap sm:gap-4 ${
+                    isSeen
+                      ? "bg-emerald-500/[0.04] hover:bg-emerald-500/[0.08]"
+                      : "hover:bg-white/[0.03]"
+                  }`}
+                >
+                  <Link
+                    href={`/titles/${credit.title.id}`}
+                    className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4"
+                  >
+                    <span className="w-11 shrink-0 font-mono text-xs font-bold text-amber-300">
+                      {credit.title.releaseYear ?? "TBA"}
+                    </span>
+
+                    <div className="aspect-[2/3] w-11 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-slate-900">
+                      {credit.title.posterUrl ? (
+                        <img
+                          src={optimizePosterUrl(credit.title.posterUrl, "w185") ?? credit.title.posterUrl}
+                          alt={credit.title.canonicalTitle}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-slate-600">
+                          <Film className="h-4 w-4" />
+                        </div>
+                      )}
                     </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="truncate text-sm font-bold text-white transition group-hover:text-amber-300">
+                          {credit.title.canonicalTitle}
+                        </h3>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            credit.title.type === "SERIES"
+                              ? "bg-teal-400/15 text-teal-200"
+                              : "bg-amber-400/15 text-amber-200"
+                          }`}
+                        >
+                          {credit.title.type === "SERIES" ? "Series" : "Film"}
+                        </span>
+                        {account && !isSeen && !isWl && (
+                          <span className="rounded-full border border-dashed border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                            Unseen
+                          </span>
+                        )}
+                        {entry?.rating && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-extrabold text-amber-200">
+                            <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />
+                            {entry.rating}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        {credit.characterName ? (
+                          <>
+                            as <span className="text-slate-200">{credit.characterName}</span>
+                          </>
+                        ) : (
+                          <span className="text-slate-200">{credit.roleName}</span>
+                        )}
+                        <span className="text-slate-600"> · </span>
+                        <span>{credit.department}</span>
+                      </p>
+                    </div>
+                  </Link>
+
+                  {/* Inline 1-Click Seen / Watchlist Controls */}
+                  {account ? (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={(e) => void handleQuickStatus(e, credit.title.id, "WATCHED")}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition active:scale-95 ${
+                          isSeen
+                            ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
+                            : "border-white/12 bg-white/[0.04] text-slate-300 hover:border-emerald-400/50 hover:text-emerald-200"
+                        }`}
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Check className="h-3 w-3" />
+                        )}
+                        {isSeen ? "Seen" : "Mark Seen"}
+                      </button>
+
+                      {!isSeen && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={(e) => void handleQuickStatus(e, credit.title.id, "WATCH_LATER")}
+                          title={isWl ? "Remove from Watchlist" : "Add to Watchlist"}
+                          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition active:scale-95 ${
+                            isWl
+                              ? "border-amber-400/50 bg-amber-400/20 text-amber-200 hover:bg-amber-400/30"
+                              : "border-white/12 bg-white/[0.04] text-slate-300 hover:border-amber-400/50 hover:text-amber-200"
+                          }`}
+                        >
+                          {isWl ? (
+                            <BookmarkCheck className="h-3 w-3" />
+                          ) : (
+                            <Bookmark className="h-3 w-3" />
+                          )}
+                          <span className="hidden sm:inline">{isWl ? "Saved" : "Watchlist"}</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <Link href={`/titles/${credit.title.id}`}>
+                      <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-amber-300" />
+                    </Link>
                   )}
                 </div>
-
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="truncate text-sm font-bold text-white transition group-hover:text-amber-300">
-                      {credit.title.canonicalTitle}
-                    </h3>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        credit.title.type === "SERIES"
-                          ? "bg-teal-400/15 text-teal-200"
-                          : "bg-amber-400/15 text-amber-200"
-                      }`}
-                    >
-                      {credit.title.type === "SERIES" ? "Series" : "Film"}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    {credit.characterName ? (
-                      <>
-                        as <span className="text-slate-200">{credit.characterName}</span>
-                      </>
-                    ) : (
-                      <span className="text-slate-200">{credit.roleName}</span>
-                    )}
-                    <span className="text-slate-600"> · </span>
-                    <span>{credit.department}</span>
-                  </p>
-                </div>
-
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-amber-300" />
-              </Link>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

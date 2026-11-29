@@ -1028,6 +1028,79 @@ export class PrismaCatalogRepository implements CatalogRepository {
     return rows.map((row) => mapTitleSummary(row, []));
   }
 
+  async findCompletedDirectorsByWatchedTitles(
+    watchedTitleIds: string[],
+  ): Promise<Array<{ personId: string; canonicalName: string; totalTitles: number }>> {
+    const watchedSet = new Set(watchedTitleIds.filter(Boolean));
+    if (watchedSet.size < 2) return [];
+
+    // 1. Find distinct directors of the user's watched titles (1 lightweight query)
+    const watchedCredits = await this.prisma.credit.findMany({
+      where: {
+        titleId: { in: [...watchedSet] },
+        OR: [
+          { department: { equals: "Directing", mode: "insensitive" } },
+          { roleName: { equals: "Director", mode: "insensitive" } },
+        ],
+      },
+      select: { personId: true },
+      distinct: ["personId"],
+      take: 150,
+    });
+
+    if (watchedCredits.length === 0) return [];
+    const directorIds = watchedCredits.map((c) => c.personId);
+
+    // 2. Fetch all catalog directing credits for those directors (1 lightweight query)
+    const allDirectorCredits = await this.prisma.credit.findMany({
+      where: {
+        personId: { in: directorIds },
+        OR: [
+          { department: { equals: "Directing", mode: "insensitive" } },
+          { roleName: { equals: "Director", mode: "insensitive" } },
+        ],
+        title: { isTombstoned: false },
+      },
+      select: {
+        personId: true,
+        titleId: true,
+        person: { select: { canonicalName: true } },
+      },
+    });
+
+    const titlesByDirector = new Map<string, { name: string; titleIds: Set<string> }>();
+    for (const row of allDirectorCredits) {
+      let bucket = titlesByDirector.get(row.personId);
+      if (!bucket) {
+        bucket = { name: row.person.canonicalName, titleIds: new Set() };
+        titlesByDirector.set(row.personId, bucket);
+      }
+      bucket.titleIds.add(row.titleId);
+    }
+
+    const completed: Array<{ personId: string; canonicalName: string; totalTitles: number }> = [];
+    for (const [personId, info] of titlesByDirector.entries()) {
+      if (info.titleIds.size < 2) continue;
+      let allWatched = true;
+      for (const tid of info.titleIds) {
+        if (!watchedSet.has(tid)) {
+          allWatched = false;
+          break;
+        }
+      }
+      if (allWatched) {
+        completed.push({
+          personId,
+          canonicalName: info.name,
+          totalTitles: info.titleIds.size,
+        });
+      }
+    }
+
+    completed.sort((a, b) => b.totalTitles - a.totalTitles);
+    return completed;
+  }
+
   async getTitleDetailById(titleId: string): Promise<TitleDetail | null> {
     const row = await this.prisma.title.findUnique({
       where: { id: titleId },

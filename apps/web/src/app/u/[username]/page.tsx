@@ -992,7 +992,11 @@ export default function PublicUserProfilePage() {
                         <div
                           key={badge.code}
                           title={badge.descriptionEn}
-                          className="inline-flex items-center gap-2 rounded-2xl border border-white/[0.09] bg-[#131826] px-3.5 py-2"
+                          className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 ${
+                            badge.code === "DIRECTOR_COMPLETIONIST"
+                              ? "border-amber-400/50 bg-gradient-to-r from-amber-400/20 to-orange-500/15 shadow-sm shadow-amber-500/15"
+                              : "border-white/[0.09] bg-[#131826]"
+                          }`}
                         >
                           <Award className={`h-4 w-4 ${theme.accentText}`} />
                           <div>
