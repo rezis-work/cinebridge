@@ -13,6 +13,7 @@ import {
   CreditCard,
   Download,
   ExternalLink,
+  Flame,
   FolderHeart,
   Globe,
   LayoutGrid,
@@ -46,6 +47,13 @@ const CORE_NAV = [
 ] as const;
 
 const PERSONAL_EXPLORE = [
+  {
+    href: "/matchmaker",
+    labelKey: "nav.matchmaker",
+    description: "Tinder-style movie night swipe rooms with friends",
+    icon: Flame,
+    accent: "text-rose-300 bg-rose-500/20",
+  },
   {
     href: "/diary",
     labelKey: "nav.diary",

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   Cpu,
+  Flame,
   Heart,
   Loader2,
   MapPin,
@@ -531,12 +532,20 @@ export function TasteTwinsSpotlight({
                     </button>
 
                     <Link
+                      href={`/matchmaker?with=${encodeURIComponent(twin.username)}`}
+                      title={`Start Movie Night swipe session with @${twin.username}`}
+                      className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-400/35 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-500/25"
+                    >
+                      <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                      Swipe
+                    </Link>
+
+                    <Link
                       href={`/companion?blend=${encodeURIComponent(twin.username)}`}
                       title={`Blend movie night with @${twin.username}`}
-                      className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-400/35 bg-amber-400/12 px-3 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/20"
+                      className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-400/35 bg-amber-400/12 px-2.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/20"
                     >
                       <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Blend
                     </Link>
                   </div>
                 </div>

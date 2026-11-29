@@ -7,13 +7,13 @@ import {
   Clapperboard,
   Clock,
   Film,
+  Flame,
   FolderHeart,
   Loader2,
   Lock,
   Newspaper,
   Search,
   Sparkles,
-  Ticket,
   Tv,
   User,
   UserCheck,
@@ -1015,6 +1015,12 @@ export function UniversalCommandPalette({ open, onOpenChange }: UniversalCommand
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {[
                   {
+                    href: "/matchmaker",
+                    label: "Swipe Night",
+                    icon: Flame,
+                    accent: "text-rose-300 bg-rose-500/20",
+                  },
+                  {
                     href: "/members",
                     label: "Find Members",
                     icon: Users,
@@ -1031,12 +1037,6 @@ export function UniversalCommandPalette({ open, onOpenChange }: UniversalCommand
                     label: "Cinema News",
                     icon: Newspaper,
                     accent: "text-sky-300 bg-sky-400/15",
-                  },
-                  {
-                    href: "/diary/new",
-                    label: "Log Visit",
-                    icon: Ticket,
-                    accent: "text-rose-300 bg-rose-400/15",
                   },
                 ].map(({ href, label, icon: Icon, accent }) => (
                   <button

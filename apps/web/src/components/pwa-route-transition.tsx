@@ -23,7 +23,7 @@ function getRouteRank(path: string): number | null {
 }
 
 function isDetailRoute(path: string): boolean {
-  return /^\/(titles|people|u|clubs|collections|diary)\/[^/]+/.test(path);
+  return /^\/(titles|people|u|clubs|collections|diary|matchmaker)\/[^/]+/.test(path);
 }
 
 type TransitionDir = "none" | "slide-left" | "slide-right" | "push" | "pop";

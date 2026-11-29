@@ -55,6 +55,7 @@ import { createBillingPartnersRouter } from "./routes/billing.router.js";
 import { createDeveloperRouter } from "./routes/developer.router.js";
 import { createCommunityRouter } from "./routes/community.router.js";
 import { createSearchRouter } from "./routes/search.router.js";
+import { createMatchmakerRouter } from "./routes/matchmaker.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -229,6 +230,18 @@ export function createExpressApp(
       getTrendingTitlesUseCase: container.get<GetTrendingTitlesUseCase>(
         TYPES.GetTrendingTitlesUseCase,
       ),
+      prisma: container.isBound(DB_TYPES.PrismaClient)
+        ? container.get<PrismaClient>(DB_TYPES.PrismaClient)
+        : undefined,
+      vectorStore: container.isBound(TYPES.VectorStoreProvider)
+        ? container.get<VectorStoreProvider>(TYPES.VectorStoreProvider)
+        : undefined,
+    }),
+  );
+
+  app.use(
+    createMatchmakerRouter({
+      optionalAuth,
       prisma: container.isBound(DB_TYPES.PrismaClient)
         ? container.get<PrismaClient>(DB_TYPES.PrismaClient)
         : undefined,

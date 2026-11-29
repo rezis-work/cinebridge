@@ -1762,3 +1762,74 @@ model OutingPollVote {
   @@unique([pollId, userId])
   @@map("outing_poll_votes")
 }
+
+// ============================================================
+// Movie Night Swipe Matchmaker ("Tinder for Watchlists")
+// ============================================================
+
+enum SwipeDecision {
+  PASS
+  WATCH
+  SUPER_LIKE
+}
+
+model SwipeSession {
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique @db.VarChar(12)
+  hostUserId      String?  @map("host_user_id") @db.Uuid
+  partnerUsername String?  @map("partner_username") @db.VarChar(40)
+  title           String   @default("Movie Night") @db.VarChar(120)
+  mediaType       String   @default("MOVIE") @map("media_type") @db.VarChar(16)
+  genres          String[] @default([])
+  maxRuntimeMin   Int?     @map("max_runtime_min")
+  deckTitleIds    String[] @default([]) @map("deck_title_ids") @db.Uuid
+  deckMeta        Json     @default("{}") @map("deck_meta")
+  status          String   @default("ACTIVE") @db.VarChar(20)
+  expiresAt       DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  participants SwipeParticipant[]
+  votes        SwipeVote[]
+
+  @@index([hostUserId, createdAt(sort: Desc)])
+  @@index([expiresAt])
+  @@map("swipe_sessions")
+}
+
+model SwipeParticipant {
+  id          String   @id @default(uuid()) @db.Uuid
+  sessionId   String   @map("session_id") @db.Uuid
+  userId      String?  @map("user_id") @db.Uuid
+  guestToken  String?  @map("guest_token") @db.VarChar(64)
+  displayName String   @map("display_name") @db.VarChar(60)
+  username    String?  @db.VarChar(40)
+  avatarKey   String?  @map("avatar_key") @db.Text
+  isHost      Boolean  @default(false) @map("is_host")
+  joinedAt    DateTime @default(now()) @map("joined_at") @db.Timestamptz(6)
+  lastSeenAt  DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+
+  session SwipeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  votes   SwipeVote[]
+
+  @@unique([sessionId, userId])
+  @@unique([sessionId, guestToken])
+  @@index([sessionId])
+  @@map("swipe_participants")
+}
+
+model SwipeVote {
+  id            String        @id @default(uuid()) @db.Uuid
+  sessionId     String        @map("session_id") @db.Uuid
+  participantId String        @map("participant_id") @db.Uuid
+  titleId       String        @map("title_id") @db.Uuid
+  decision      SwipeDecision
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  session     SwipeSession     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participant SwipeParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([participantId, titleId])
+  @@index([sessionId, titleId])
+  @@map("swipe_votes")
+}
