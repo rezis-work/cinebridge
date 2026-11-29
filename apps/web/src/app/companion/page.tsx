@@ -189,6 +189,22 @@ export default function CompanionPage() {
   const [selectedBlendFriends, setSelectedBlendFriends] = useState<string[]>([]);
   const [customFriendInput, setCustomFriendInput] = useState("");
 
+  // Auto-open Multi-User Taste Blend when linked from a public profile (/companion?blend=username)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const blendUser = params.get("blend")?.trim().replace(/^@/, "").toLowerCase();
+    if (blendUser) {
+      setShowBlendBar(true);
+      setSelectedBlendFriends((prev) => (prev.includes(blendUser) ? prev : [...prev, blendUser]));
+      setMessage((prev) =>
+        prev.trim()
+          ? prev
+          : `Pick 3 great movies that both @${blendUser} and I will love tonight!`,
+      );
+    }
+  }, []);
+
   const [busy, setBusy] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);

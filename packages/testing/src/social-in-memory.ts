@@ -9,6 +9,8 @@ import type {
   NotificationKind,
   Post,
   PostKind,
+  ProfileFollowUser,
+  ProfileReviewItem,
   PublicProfileSummary,
   Reaction,
   ReactionKind,
@@ -121,21 +123,130 @@ export class InMemorySocialRepository implements SocialRepository {
       (r) => r.userId === uid && !r.isRemoved,
     ).length;
 
+    const watchedCount = (await this.libraryRepo.listAllWatchEntriesForUser(uid)).filter(
+      (w) => w.status === "WATCHED" || w.status === "REWATCH",
+    ).length;
+
     return {
       userId: uid,
       username: acc.profile.username,
       displayName: acc.profile.displayName,
       bio: acc.profile.bio,
       avatarAssetKey: acc.profile.avatarAssetKey,
+      bannerAssetKey: acc.profile.bannerAssetKey ?? null,
+      accentTheme: acc.profile.accentTheme ?? "amber",
+      pinnedFavoriteTitleIds: acc.profile.pinnedFavoriteTitleIds ?? [],
+      showPassportPublicly: acc.profile.showPassportPublicly ?? true,
       isPrivate: acc.profile.isPrivate,
+      joinedAt: acc.profile.createdAt.toISOString(),
       followersCount,
       followingCount,
       publicCollectionsCount,
       reviewsCount,
+      watchedCount,
       viewerFollows: viewerUserId ? this.follows.has(`${viewerUserId}:${uid}`) : false,
       viewerBlocked: viewerUserId ? this.blocks.has(`${viewerUserId}:${uid}`) : false,
       viewerMuted: viewerUserId ? this.mutes.has(`${viewerUserId}:${uid}`) : false,
     };
+  }
+
+  async listFollowers(
+    targetUserId: string,
+    viewerUserId: string | null,
+    limit: number,
+  ): Promise<ProfileFollowUser[]> {
+    const out: ProfileFollowUser[] = [];
+    for (const pair of this.follows) {
+      const [followerId, followingId] = pair.split(":");
+      if (followingId !== targetUserId || !followerId) continue;
+      const acc = await this.userRepo.findAccountById(followerId);
+      if (!acc || acc.user.deletedAt) continue;
+      out.push({
+        userId: followerId,
+        username: acc.profile.username,
+        displayName: acc.profile.displayName,
+        bio: acc.profile.bio,
+        avatarAssetKey: acc.profile.avatarAssetKey,
+        viewerFollows: viewerUserId ? this.follows.has(`${viewerUserId}:${followerId}`) : false,
+      });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  async listFollowing(
+    targetUserId: string,
+    viewerUserId: string | null,
+    limit: number,
+  ): Promise<ProfileFollowUser[]> {
+    const out: ProfileFollowUser[] = [];
+    for (const pair of this.follows) {
+      const [followerId, followingId] = pair.split(":");
+      if (followerId !== targetUserId || !followingId) continue;
+      const acc = await this.userRepo.findAccountById(followingId);
+      if (!acc || acc.user.deletedAt) continue;
+      out.push({
+        userId: followingId,
+        username: acc.profile.username,
+        displayName: acc.profile.displayName,
+        bio: acc.profile.bio,
+        avatarAssetKey: acc.profile.avatarAssetKey,
+        viewerFollows: viewerUserId ? this.follows.has(`${viewerUserId}:${followingId}`) : false,
+      });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  async listMutualFollowers(
+    viewerUserId: string,
+    targetUserId: string,
+    limit: number,
+  ): Promise<{ items: ProfileFollowUser[]; totalCount: number }> {
+    const viewerFollowing = new Set(await this.listFollowingIds(viewerUserId));
+    const all: ProfileFollowUser[] = [];
+    for (const pair of this.follows) {
+      const [followerId, followingId] = pair.split(":");
+      if (followingId !== targetUserId || !followerId || !viewerFollowing.has(followerId)) continue;
+      const acc = await this.userRepo.findAccountById(followerId);
+      if (!acc || acc.user.deletedAt) continue;
+      all.push({
+        userId: followerId,
+        username: acc.profile.username,
+        displayName: acc.profile.displayName,
+        bio: acc.profile.bio,
+        avatarAssetKey: acc.profile.avatarAssetKey,
+        viewerFollows: true,
+      });
+    }
+    return { items: all.slice(0, limit), totalCount: all.length };
+  }
+
+  async listUserReviews(userId: string, limit: number): Promise<ProfileReviewItem[]> {
+    const ratings = await this.libraryRepo.getRatingsMapForUser(userId);
+    const items = [...this.reviews.values()]
+      .filter((r) => r.userId === userId && !r.isRemoved)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, limit);
+
+    const out: ProfileReviewItem[] = [];
+    for (const r of items) {
+      const title = await this.catalogRepo.getTitleDetailById(r.titleId);
+      out.push({
+        id: r.id,
+        titleId: r.titleId,
+        titleName: title?.canonicalTitle ?? "Unknown Title",
+        titleYear: title?.releaseYear ?? null,
+        posterUrl: title?.posterUrl ?? null,
+        body: r.body,
+        containsSpoilers: r.containsSpoilers,
+        screeningContext: r.screeningContext,
+        authorRating: ratings.get(r.titleId) ?? null,
+        helpfulCount: r.helpfulCount,
+        createdAt: r.createdAt.toISOString(),
+      });
+    }
+    return out;
   }
 
   async upsertReview(

@@ -29,6 +29,9 @@ export interface User {
   deletedAt: Date | null;
 }
 
+export const PROFILE_ACCENT_THEMES = ["amber", "rose", "emerald", "sky", "violet"] as const;
+export type ProfileAccentTheme = (typeof PROFILE_ACCENT_THEMES)[number];
+
 export interface Profile {
   id: string;
   userId: string;
@@ -36,6 +39,10 @@ export interface Profile {
   displayName: string;
   bio: string | null;
   avatarAssetKey: string | null;
+  bannerAssetKey?: string | null;
+  accentTheme?: ProfileAccentTheme;
+  pinnedFavoriteTitleIds?: string[];
+  showPassportPublicly?: boolean;
   isPrivate: boolean;
   createdAt: Date;
   updatedAt: Date;

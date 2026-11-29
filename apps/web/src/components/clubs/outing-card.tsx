@@ -616,12 +616,23 @@ export function OutingCard({
             })}
 
             {goingMembers.length > 0 && (
-              <span className="ml-1 inline-flex items-center gap-1 text-[11px] text-slate-400">
+              <span className="ml-1 inline-flex flex-wrap items-center gap-1 text-[11px] text-slate-400">
                 <Users className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
-                {goingMembers
-                  .slice(0, 3)
-                  .map((m) => m.displayName || (m.username ? `@${m.username}` : "Member"))
-                  .join(", ")}
+                {goingMembers.slice(0, 3).map((m, idx) => (
+                  <React.Fragment key={m.userId}>
+                    {idx > 0 && ", "}
+                    {m.username ? (
+                      <Link
+                        href={`/u/${encodeURIComponent(m.username)}`}
+                        className="hover:text-amber-300 hover:underline"
+                      >
+                        {m.displayName || `@${m.username}`}
+                      </Link>
+                    ) : (
+                      <span>{m.displayName || "Member"}</span>
+                    )}
+                  </React.Fragment>
+                ))}
                 {goingMembers.length > 3 ? ` +${goingMembers.length - 3}` : ""}
               </span>
             )}

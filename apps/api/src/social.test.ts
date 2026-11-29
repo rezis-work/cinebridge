@@ -453,4 +453,132 @@ describe("Phase 6: Social Network, Spoiler Reviews, Privacy Gates & Moderation",
     // Audit events recorded for report, resolve, appeal, and restore
     expect(auditRepo.events.filter((e) => e.action.startsWith("moderation.")).length).toBe(4);
   });
+
+  it("powers public profile showcase: customization, All-Time 4, Taste Match %, Passport privacy, followers/following & private lock", async () => {
+    const { app, signup, titleId } = await createSocialHarness();
+    const rezi = await signup("rezi_cine");
+    const nino = await signup("nino_cine");
+    const giorgi = await signup("giorgi_cine");
+
+    // Rezi customizes profile with preset avatar, rose accent, pinned favorite, and public passport
+    const patchRes = await request(app)
+      .patch("/v1/me/profile")
+      .set("Authorization", `Bearer ${rezi.token}`)
+      .send({
+        displayName: "Rezi K.",
+        bio: "Midnight Sci-Fi & IMAX purist.",
+        avatarAssetKey: "preset:imax",
+        bannerAssetKey: "auto",
+        accentTheme: "rose",
+        pinnedFavoriteTitleIds: [titleId],
+        showPassportPublicly: true,
+      });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.profile.accentTheme).toBe("rose");
+    expect(patchRes.body.profile.avatarAssetKey).toBe("preset:imax");
+    expect(patchRes.body.profile.pinnedFavoriteTitleIds).toEqual([titleId]);
+
+    // Both Rezi and Nino log & rate the same film (high agreement -> Taste Match)
+    await request(app)
+      .put(`/v1/me/watch-history/${titleId}`)
+      .set("Authorization", `Bearer ${rezi.token}`)
+      .send({ status: "WATCHED", isFavorite: true })
+      .expect(200);
+    await request(app)
+      .put(`/v1/me/ratings/${titleId}`)
+      .set("Authorization", `Bearer ${rezi.token}`)
+      .send({ score: 5 })
+      .expect(200);
+    await request(app)
+      .put(`/v1/social/titles/${titleId}/reviews`)
+      .set("Authorization", `Bearer ${rezi.token}`)
+      .send({ body: "Absolute IMAX transcendence.", containsSpoilers: false })
+      .expect(200);
+    await request(app)
+      .post("/v1/collections")
+      .set("Authorization", `Bearer ${rezi.token}`)
+      .send({ name: "All-Time Sci-Fi", visibility: "PUBLIC" })
+      .expect(201);
+
+    // Rezi logs one PUBLIC cinema visit with seat/price (must NEVER leak seat/price on public passport!)
+    await request(app)
+      .post("/v1/cinema-visits")
+      .set("Authorization", `Bearer ${rezi.token}`)
+      .send({
+        titleId,
+        visitedAt: "2026-11-21T20:00:00.000Z",
+        format: "IMAX",
+        seat: "G12",
+        ticketPriceMinor: 3500,
+        currencyCode: "GEL",
+        manualCinemaName: "Cavea Galleria",
+        city: "Tbilisi",
+        visibility: "PUBLIC",
+        shareLocation: true,
+      })
+      .expect(201);
+
+    await request(app)
+      .put(`/v1/me/watch-history/${titleId}`)
+      .set("Authorization", `Bearer ${nino.token}`)
+      .send({ status: "WATCHED", isFavorite: true })
+      .expect(200);
+    await request(app)
+      .put(`/v1/me/ratings/${titleId}`)
+      .set("Authorization", `Bearer ${nino.token}`)
+      .send({ score: 4.5 })
+      .expect(200);
+
+    // Giorgi follows Rezi, Nino follows Giorgi -> Giorgi is a mutual follower for Nino viewing Rezi!
+    await request(app)
+      .post(`/v1/social/follow/${rezi.userId}`)
+      .set("Authorization", `Bearer ${giorgi.token}`)
+      .expect(204);
+    await request(app)
+      .post(`/v1/social/follow/${giorgi.userId}`)
+      .set("Authorization", `Bearer ${nino.token}`)
+      .expect(204);
+
+    // Nino loads Rezi's rich public profile showcase
+    const showcase = await request(app)
+      .get("/v1/social/profiles/rezi_cine/showcase")
+      .set("Authorization", `Bearer ${nino.token}`)
+      .expect(200);
+
+    expect(showcase.body.canViewFullProfile).toBe(true);
+    expect(showcase.body.profile.accentTheme).toBe("rose");
+    expect(showcase.body.allTimeFour.length).toBe(1);
+    expect(showcase.body.allTimeFour[0].isPinned).toBe(true);
+    expect(showcase.body.tasteFingerprint.archetype).toBeTruthy();
+    expect(showcase.body.tasteMatch.compatibilityPct).toBeGreaterThanOrEqual(70);
+    expect(showcase.body.tasteMatch.sharedFavorites.length).toBe(1);
+    expect(showcase.body.mutualFollowers.map((m: { username: string }) => m.username)).toEqual(["giorgi_cine"]);
+    expect(showcase.body.reviews.length).toBe(1);
+    expect(showcase.body.publicCollections.length).toBe(1);
+    expect(showcase.body.passport.recentPublicStubs.length).toBe(1);
+    expect(showcase.body.passport.recentPublicStubs[0].seat).toBeNull();
+    expect(showcase.body.passport.recentPublicStubs[0].cinemaName).toBe("Cavea Galleria");
+
+    // Followers endpoint returns Giorgi
+    const followers = await request(app)
+      .get("/v1/social/profiles/rezi_cine/followers")
+      .set("Authorization", `Bearer ${nino.token}`)
+      .expect(200);
+    expect(followers.body.items.map((u: { username: string }) => u.username)).toEqual(["giorgi_cine"]);
+
+    // When Rezi goes private, non-follower Nino sees locked showcase
+    await request(app)
+      .patch("/v1/me/profile")
+      .set("Authorization", `Bearer ${rezi.token}`)
+      .send({ isPrivate: true })
+      .expect(200);
+
+    const locked = await request(app)
+      .get("/v1/social/profiles/rezi_cine/showcase")
+      .set("Authorization", `Bearer ${nino.token}`)
+      .expect(200);
+    expect(locked.body.canViewFullProfile).toBe(false);
+    expect(locked.body.reviews).toEqual([]);
+    expect(locked.body.allTimeFour).toEqual([]);
+  });
 });

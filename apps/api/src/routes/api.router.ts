@@ -41,6 +41,10 @@ function mapAccountResponse(account: UserAccount): CurrentUserResponse {
       displayName: account.profile.displayName,
       bio: account.profile.bio,
       avatarAssetKey: account.profile.avatarAssetKey,
+      bannerAssetKey: account.profile.bannerAssetKey ?? null,
+      accentTheme: account.profile.accentTheme ?? "amber",
+      pinnedFavoriteTitleIds: account.profile.pinnedFavoriteTitleIds ?? [],
+      showPassportPublicly: account.profile.showPassportPublicly ?? true,
       isPrivate: account.profile.isPrivate,
     },
     preference: {

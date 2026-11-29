@@ -210,6 +210,10 @@ export class InMemoryUserRepository implements UserRepository {
         displayName: input.displayName,
         bio: null,
         avatarAssetKey: null,
+        bannerAssetKey: null,
+        accentTheme: "amber",
+        pinnedFavoriteTitleIds: [],
+        showPassportPublicly: true,
         isPrivate: false,
         createdAt: now,
         updatedAt: now,
@@ -285,6 +289,11 @@ export class InMemoryUserRepository implements UserRepository {
     input: {
       displayName?: string;
       bio?: string | null;
+      avatarAssetKey?: string | null;
+      bannerAssetKey?: string | null;
+      accentTheme?: "amber" | "rose" | "emerald" | "sky" | "violet";
+      pinnedFavoriteTitleIds?: string[];
+      showPassportPublicly?: boolean;
       isPrivate?: boolean;
     },
   ): Promise<UserAccount | null> {

@@ -43,6 +43,10 @@ function mapAccount(row: AccountQueryResult | null): UserAccount | null {
       displayName: row.profile.displayName,
       bio: row.profile.bio,
       avatarAssetKey: row.profile.avatarAssetKey,
+      bannerAssetKey: row.profile.bannerAssetKey,
+      accentTheme: (row.profile.accentTheme as "amber" | "rose" | "emerald" | "sky" | "violet") ?? "amber",
+      pinnedFavoriteTitleIds: row.profile.pinnedFavoriteTitleIds ?? [],
+      showPassportPublicly: row.profile.showPassportPublicly ?? true,
       isPrivate: row.profile.isPrivate,
       createdAt: row.profile.createdAt,
       updatedAt: row.profile.updatedAt,
@@ -187,6 +191,11 @@ export class PrismaUserRepository implements UserRepository {
     input: {
       displayName?: string;
       bio?: string | null;
+      avatarAssetKey?: string | null;
+      bannerAssetKey?: string | null;
+      accentTheme?: "amber" | "rose" | "emerald" | "sky" | "violet";
+      pinnedFavoriteTitleIds?: string[];
+      showPassportPublicly?: boolean;
       isPrivate?: boolean;
     },
   ): Promise<UserAccount | null> {

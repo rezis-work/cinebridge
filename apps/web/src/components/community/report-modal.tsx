@@ -7,7 +7,7 @@ import { REPORT_REASON_OPTIONS, type ReportReason } from "./types";
 
 interface ReportModalProps {
   open: boolean;
-  targetType: "POST" | "COMMENT";
+  targetType: "POST" | "COMMENT" | "USER" | "REVIEW";
   targetId: string | null;
   onClose: () => void;
   onSubmitted: (message: string) => void;

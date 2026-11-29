@@ -6,6 +6,8 @@ import type {
   NotificationKind,
   Post,
   PostKind,
+  ProfileFollowUser,
+  ProfileReviewItem,
   PublicProfileSummary,
   Reaction,
   ReactionKind,
@@ -34,6 +36,22 @@ export interface SocialRepository {
   listBlockedUserIdsEitherWay(userId: string): Promise<string[]>;
 
   getPublicProfile(username: string, viewerUserId: string | null): Promise<PublicProfileSummary | null>;
+  listFollowers?(
+    targetUserId: string,
+    viewerUserId: string | null,
+    limit: number,
+  ): Promise<ProfileFollowUser[]>;
+  listFollowing?(
+    targetUserId: string,
+    viewerUserId: string | null,
+    limit: number,
+  ): Promise<ProfileFollowUser[]>;
+  listMutualFollowers?(
+    viewerUserId: string,
+    targetUserId: string,
+    limit: number,
+  ): Promise<{ items: ProfileFollowUser[]; totalCount: number }>;
+  listUserReviews?(userId: string, limit: number): Promise<ProfileReviewItem[]>;
 
   // Reviews & aggregate rating scores
   upsertReview(

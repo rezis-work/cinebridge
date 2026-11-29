@@ -48,6 +48,49 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
     }
   });
 
+  router.get("/v1/social/profiles/:username/showcase", deps.optionalAuth, async (req, res, next) => {
+    try {
+      const username = UsernameParamSchema.parse(req.params.username);
+      const showcase = await deps.socialUseCase.getPublicProfileShowcase(
+        username,
+        req.principal ?? null,
+      );
+      res.status(200).json(showcase);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/v1/social/profiles/:username/followers", deps.optionalAuth, async (req, res, next) => {
+    try {
+      const username = UsernameParamSchema.parse(req.params.username);
+      const { limit } = LimitQuerySchema.parse(req.query);
+      const items = await deps.socialUseCase.listProfileFollowers(
+        username,
+        req.principal ?? null,
+        limit,
+      );
+      res.status(200).json({ items });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/v1/social/profiles/:username/following", deps.optionalAuth, async (req, res, next) => {
+    try {
+      const username = UsernameParamSchema.parse(req.params.username);
+      const { limit } = LimitQuerySchema.parse(req.query);
+      const items = await deps.socialUseCase.listProfileFollowing(
+        username,
+        req.principal ?? null,
+        limit,
+      );
+      res.status(200).json({ items });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post("/v1/social/follow/:userId", deps.requireAuth, async (req, res, next) => {
     try {
       const targetUserId = UuidParamSchema.parse(req.params.userId);

@@ -9,6 +9,8 @@ import type {
   NotificationKind,
   Post,
   PostKind,
+  ProfileFollowUser,
+  ProfileReviewItem,
   PublicProfileSummary,
   Reaction,
   ReactionKind,
@@ -114,7 +116,7 @@ export class PrismaSocialRepository implements SocialRepository {
     const profile = await this.prisma.profile.findUnique({ where: { username } });
     if (!profile) return null;
 
-    const [followersCount, followingCount, publicCollectionsCount, reviewsCount] =
+    const [followersCount, followingCount, publicCollectionsCount, reviewsCount, watchedCount] =
       await Promise.all([
         this.prisma.follow.count({ where: { followingId: profile.userId } }),
         this.prisma.follow.count({ where: { followerId: profile.userId } }),
@@ -122,6 +124,9 @@ export class PrismaSocialRepository implements SocialRepository {
           where: { ownerId: profile.userId, visibility: "PUBLIC", isArchived: false },
         }),
         this.prisma.review.count({ where: { userId: profile.userId, isRemoved: false } }),
+        this.prisma.watchEntry.count({
+          where: { userId: profile.userId, status: { in: ["WATCHED", "REWATCH"] } },
+        }),
       ]);
 
     const [viewerFollows, viewerBlocked, viewerMuted] = viewerUserId
@@ -142,15 +147,145 @@ export class PrismaSocialRepository implements SocialRepository {
       displayName: profile.displayName,
       bio: profile.bio,
       avatarAssetKey: profile.avatarAssetKey,
+      bannerAssetKey: profile.bannerAssetKey,
+      accentTheme: profile.accentTheme,
+      pinnedFavoriteTitleIds: profile.pinnedFavoriteTitleIds,
+      showPassportPublicly: profile.showPassportPublicly,
       isPrivate: profile.isPrivate,
+      joinedAt: profile.createdAt.toISOString(),
       followersCount,
       followingCount,
       publicCollectionsCount,
       reviewsCount,
+      watchedCount,
       viewerFollows,
       viewerBlocked,
       viewerMuted,
     };
+  }
+
+  async listFollowers(
+    targetUserId: string,
+    viewerUserId: string | null,
+    limit: number,
+  ): Promise<ProfileFollowUser[]> {
+    const rows = await this.prisma.follow.findMany({
+      where: { followingId: targetUserId },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+      include: { follower: { include: { profile: true } } },
+    });
+    const viewerFollowingSet = viewerUserId
+      ? new Set(await this.listFollowingIds(viewerUserId))
+      : new Set<string>();
+
+    return rows
+      .filter((r) => r.follower.profile && !r.follower.deletedAt)
+      .map((r) => ({
+        userId: r.followerId,
+        username: r.follower.profile!.username,
+        displayName: r.follower.profile!.displayName,
+        bio: r.follower.profile!.bio,
+        avatarAssetKey: r.follower.profile!.avatarAssetKey,
+        viewerFollows: viewerFollowingSet.has(r.followerId),
+      }));
+  }
+
+  async listFollowing(
+    targetUserId: string,
+    viewerUserId: string | null,
+    limit: number,
+  ): Promise<ProfileFollowUser[]> {
+    const rows = await this.prisma.follow.findMany({
+      where: { followerId: targetUserId },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+      include: { following: { include: { profile: true } } },
+    });
+    const viewerFollowingSet = viewerUserId
+      ? new Set(await this.listFollowingIds(viewerUserId))
+      : new Set<string>();
+
+    return rows
+      .filter((r) => r.following.profile && !r.following.deletedAt)
+      .map((r) => ({
+        userId: r.followingId,
+        username: r.following.profile!.username,
+        displayName: r.following.profile!.displayName,
+        bio: r.following.profile!.bio,
+        avatarAssetKey: r.following.profile!.avatarAssetKey,
+        viewerFollows: viewerFollowingSet.has(r.followingId),
+      }));
+  }
+
+  async listMutualFollowers(
+    viewerUserId: string,
+    targetUserId: string,
+    limit: number,
+  ): Promise<{ items: ProfileFollowUser[]; totalCount: number }> {
+    const viewerFollowing = await this.listFollowingIds(viewerUserId);
+    if (viewerFollowing.length === 0) return { items: [], totalCount: 0 };
+
+    const where = {
+      followingId: targetUserId,
+      followerId: { in: viewerFollowing },
+    };
+    const [totalCount, rows] = await Promise.all([
+      this.prisma.follow.count({ where }),
+      this.prisma.follow.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        include: { follower: { include: { profile: true } } },
+      }),
+    ]);
+
+    return {
+      totalCount,
+      items: rows
+        .filter((r) => r.follower.profile && !r.follower.deletedAt)
+        .map((r) => ({
+          userId: r.followerId,
+          username: r.follower.profile!.username,
+          displayName: r.follower.profile!.displayName,
+          bio: r.follower.profile!.bio,
+          avatarAssetKey: r.follower.profile!.avatarAssetKey,
+          viewerFollows: true,
+        })),
+    };
+  }
+
+  async listUserReviews(userId: string, limit: number): Promise<ProfileReviewItem[]> {
+    const rows = await this.prisma.review.findMany({
+      where: { userId, isRemoved: false },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+      include: {
+        title: {
+          include: { mediaAssets: { where: { kind: "POSTER" }, take: 1 } },
+        },
+      },
+    });
+    if (rows.length === 0) return [];
+    const ratings = await this.prisma.rating.findMany({
+      where: { userId, titleId: { in: rows.map((r) => r.titleId) } },
+      select: { titleId: true, score: true },
+    });
+    const ratingMap = new Map(ratings.map((r) => [r.titleId, Number(r.score)]));
+
+    return rows.map((r) => ({
+      id: r.id,
+      titleId: r.titleId,
+      titleName: r.title.canonicalTitle,
+      titleYear: r.title.releaseYear,
+      posterUrl: r.title.mediaAssets[0]?.sourceUrl ?? null,
+      body: r.body,
+      containsSpoilers: r.containsSpoilers,
+      screeningContext: r.screeningContext,
+      authorRating: ratingMap.get(r.titleId) ?? null,
+      helpfulCount: r.helpfulCount,
+      createdAt: r.createdAt.toISOString(),
+    }));
   }
 
   async upsertReview(

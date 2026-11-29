@@ -34,6 +34,8 @@ import {
   Users,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
+import { AvatarDisplay } from "@/components/profile/profile-theme";
+import { PublicProfileStudio } from "@/components/profile/public-profile-studio";
 import { apiRequest, formatMinorCurrency, optimizePosterUrl } from "@/lib/api-client";
 
 type ProfileTab = "overview" | "watchlist" | "diary" | "milestones" | "settings";
@@ -158,13 +160,6 @@ const VISIBILITY_OPTIONS = [
   { value: "UNLISTED", label: "Unlisted link" },
   { value: "PUBLIC", label: "Public" },
 ];
-
-function getInitials(displayName: string, username: string): string {
-  const src = displayName.trim() || username.trim();
-  const parts = src.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return src.slice(0, 2).toUpperCase();
-}
 
 function ProfilePageContent() {
   const router = useRouter();
@@ -468,7 +463,6 @@ function ProfilePageContent() {
     );
   }
 
-  const initials = getInitials(account.profile.displayName, account.profile.username);
   const memberSince = new Date(account.user.createdAt).toLocaleDateString("en-US", {
     month: "short",
     year: "numeric",
@@ -505,10 +499,14 @@ function ProfilePageContent() {
         <div className="relative px-6 pb-6 sm:px-8 sm:pb-8">
           <div className="-mt-14 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-              {/* Glowing Monogram Avatar */}
-              <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-3xl border-4 border-[#0d1018] bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 text-2xl font-black tracking-tight text-slate-950 shadow-2xl shadow-amber-500/30 ring-1 ring-amber-300/40 sm:h-28 sm:w-28 sm:text-3xl">
-                {initials}
-              </div>
+              {/* Avatar (Photo, Cinema Preset, or Monogram) */}
+              <AvatarDisplay
+                avatarAssetKey={account.profile.avatarAssetKey}
+                displayName={account.profile.displayName}
+                username={account.profile.username}
+                size="xl"
+                className="shrink-0 border-4 border-[#0d1018] shadow-2xl shadow-amber-500/30 ring-1 ring-amber-300/40"
+              />
 
               <div className="space-y-1.5 pb-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1220,7 +1218,30 @@ function ProfilePageContent() {
 
       {/* TAB 5: EDIT PROFILE & SETTINGS */}
       {activeTab === "settings" && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="space-y-6">
+          <PublicProfileStudio
+            username={account.profile.username}
+            displayName={account.profile.displayName}
+            initialAvatarAssetKey={account.profile.avatarAssetKey}
+            initialBannerAssetKey={account.profile.bannerAssetKey ?? null}
+            initialAccentTheme={account.profile.accentTheme ?? "amber"}
+            initialPinnedIds={account.profile.pinnedFavoriteTitleIds ?? []}
+            initialShowPassportPublicly={account.profile.showPassportPublicly ?? true}
+            librarySuggestions={watchItems
+              .filter((w) => w.title)
+              .map((w) => ({
+                id: w.title!.id,
+                canonicalTitle: w.title!.canonicalTitle,
+                releaseYear: w.title!.releaseYear,
+                posterUrl: w.title!.posterUrl,
+              }))}
+            onSaved={async () => {
+              await refresh();
+              await loadAllProfileData();
+            }}
+          />
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Profile Identity Form */}
           <form
             onSubmit={handleSaveProfile}
@@ -1476,6 +1497,7 @@ function ProfilePageContent() {
               </button>
             </div>
           </section>
+          </div>
         </div>
       )}
     </div>

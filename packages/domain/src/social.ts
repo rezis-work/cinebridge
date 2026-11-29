@@ -62,14 +62,156 @@ export interface PublicProfileSummary {
   displayName: string;
   bio: string | null;
   avatarAssetKey: string | null;
+  bannerAssetKey?: string | null;
+  accentTheme?: string;
+  pinnedFavoriteTitleIds?: string[];
+  showPassportPublicly?: boolean;
   isPrivate: boolean;
+  joinedAt?: string;
   followersCount: number;
   followingCount: number;
   publicCollectionsCount: number;
   reviewsCount: number;
+  watchedCount?: number;
   viewerFollows: boolean;
   viewerBlocked: boolean;
   viewerMuted: boolean;
+}
+
+export interface ProfileFollowUser {
+  userId: string;
+  username: string;
+  displayName: string;
+  bio: string | null;
+  avatarAssetKey: string | null;
+  viewerFollows: boolean;
+}
+
+export interface ProfileFavoriteTitle {
+  titleId: string;
+  canonicalTitle: string;
+  releaseYear: number | null;
+  type: "MOVIE" | "SERIES";
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  rating: number | null;
+  isPinned: boolean;
+}
+
+export interface ProfileTasteFingerprint {
+  archetype: string;
+  archetypeSubline: string;
+  topGenres: Array<{ slug: string; name: string; count: number; pct: number }>;
+  ratingDistribution: Array<{ bucket: 1 | 2 | 3 | 4 | 5; count: number; pct: number }>;
+  favoriteDecade: string | null;
+  averageRating: number | null;
+  watchedCount: number;
+  favoritesCount: number;
+  rewatchCount: number;
+}
+
+export interface ProfileTasteMatch {
+  compatibilityPct: number;
+  verdict: string;
+  usedVectorSimilarity: boolean;
+  sharedFavorites: Array<{
+    titleId: string;
+    canonicalTitle: string;
+    releaseYear: number | null;
+    posterUrl: string | null;
+    viewerRating: number | null;
+    profileRating: number | null;
+  }>;
+  spicyDisagreement: {
+    titleId: string;
+    canonicalTitle: string;
+    releaseYear: number | null;
+    posterUrl: string | null;
+    viewerRating: number;
+    profileRating: number;
+  } | null;
+}
+
+export interface ProfilePassportShowcase {
+  totalPublicVisits: number;
+  distinctCinemas: number;
+  monthlyStreak: number;
+  topVenue: { name: string; city: string | null; visits: number } | null;
+  earnedBadges: Array<{
+    code: string;
+    titleEn: string;
+    descriptionEn: string;
+  }>;
+  recentPublicStubs: Array<{
+    id: string;
+    titleId: string;
+    canonicalTitle: string;
+    releaseYear: number | null;
+    posterUrl: string | null;
+    cinemaName: string | null;
+    city: string | null;
+    format: string;
+    seat: string | null;
+    visitedAt: string;
+  }>;
+}
+
+export interface ProfileRecentWatch {
+  titleId: string;
+  canonicalTitle: string;
+  releaseYear: number | null;
+  type: "MOVIE" | "SERIES";
+  posterUrl: string | null;
+  rating: number | null;
+  isFavorite: boolean;
+  watchedAt: string | null;
+}
+
+export interface ProfileReviewItem {
+  id: string;
+  titleId: string;
+  titleName: string;
+  titleYear: number | null;
+  posterUrl: string | null;
+  body: string;
+  containsSpoilers: boolean;
+  screeningContext: string | null;
+  authorRating: number | null;
+  helpfulCount: number;
+  createdAt: string;
+}
+
+export interface ProfileCollectionShowcase {
+  id: string;
+  name: string;
+  description: string | null;
+  itemCount: number;
+  previewPosters: string[];
+  updatedAt: string;
+}
+
+export interface ProfileSharedClub {
+  id: string;
+  name: string;
+  focusGenres: string[];
+  memberCount: number;
+}
+
+export interface PublicProfileShowcase {
+  profile: PublicProfileSummary;
+  canViewFullProfile: boolean;
+  heroBackdropUrl: string | null;
+  allTimeFour: ProfileFavoriteTitle[];
+  tasteFingerprint: ProfileTasteFingerprint | null;
+  tasteMatch: ProfileTasteMatch | null;
+  passport: ProfilePassportShowcase | null;
+  mutualFollowers: ProfileFollowUser[];
+  totalMutualCount: number;
+  sharedClubs: ProfileSharedClub[];
+  recentWatches: ProfileRecentWatch[];
+  reviews: ProfileReviewItem[];
+  publicCollections: ProfileCollectionShowcase[];
+  recentActivity: Post[];
 }
 
 export interface Review {

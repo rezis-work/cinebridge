@@ -94,15 +94,19 @@ model User {
 }
 
 model Profile {
-  id             String   @id @default(uuid()) @db.Uuid
-  userId         String   @unique @map("user_id") @db.Uuid
-  username       String   @unique @db.VarChar(30)
-  displayName    String   @map("display_name") @db.VarChar(80)
-  bio            String?  @db.Text
-  avatarAssetKey String?  @map("avatar_asset_key") @db.VarChar(512)
-  isPrivate      Boolean  @default(false) @map("is_private")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                     String   @id @default(uuid()) @db.Uuid
+  userId                 String   @unique @map("user_id") @db.Uuid
+  username               String   @unique @db.VarChar(30)
+  displayName            String   @map("display_name") @db.VarChar(80)
+  bio                    String?  @db.Text
+  avatarAssetKey         String?  @map("avatar_asset_key") @db.Text
+  bannerAssetKey         String?  @map("banner_asset_key") @db.VarChar(512)
+  accentTheme            String   @default("amber") @map("accent_theme") @db.VarChar(24)
+  pinnedFavoriteTitleIds String[] @default([]) @map("pinned_favorite_title_ids") @db.Uuid
+  showPassportPublicly   Boolean  @default(true) @map("show_passport_publicly")
+  isPrivate              Boolean  @default(false) @map("is_private")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

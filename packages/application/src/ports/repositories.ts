@@ -43,6 +43,11 @@ export interface UpdatePreferencesInput {
 export interface UpdateProfileInput {
   displayName?: string;
   bio?: string | null;
+  avatarAssetKey?: string | null;
+  bannerAssetKey?: string | null;
+  accentTheme?: "amber" | "rose" | "emerald" | "sky" | "violet";
+  pinnedFavoriteTitleIds?: string[];
+  showPassportPublicly?: boolean;
   isPrivate?: boolean;
 }
 

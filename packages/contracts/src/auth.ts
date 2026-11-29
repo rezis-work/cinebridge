@@ -23,12 +23,18 @@ export const LoginRequestSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
+export const ProfileAccentThemeSchema = z.enum(["amber", "rose", "emerald", "sky", "violet"]);
+
 export const ProfileDtoSchema = z.object({
   id: z.string().uuid(),
   username: z.string(),
   displayName: z.string(),
   bio: z.string().nullable(),
   avatarAssetKey: z.string().nullable(),
+  bannerAssetKey: z.string().nullable().optional(),
+  accentTheme: ProfileAccentThemeSchema.optional(),
+  pinnedFavoriteTitleIds: z.array(z.string().uuid()).max(4).optional(),
+  showPassportPublicly: z.boolean().optional(),
   isPrivate: z.boolean(),
 });
 
@@ -55,6 +61,11 @@ export const UpdatePreferencesRequestSchema = z.object({
 export const UpdateProfileRequestSchema = z.object({
   displayName: z.string().trim().min(1).max(80).optional(),
   bio: z.string().trim().max(500).nullable().optional(),
+  avatarAssetKey: z.string().max(150_000).nullable().optional(),
+  bannerAssetKey: z.string().max(512).nullable().optional(),
+  accentTheme: ProfileAccentThemeSchema.optional(),
+  pinnedFavoriteTitleIds: z.array(z.string().uuid()).max(4).optional(),
+  showPassportPublicly: z.boolean().optional(),
   isPrivate: z.boolean().optional(),
 });
 

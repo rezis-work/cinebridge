@@ -230,7 +230,16 @@ export class DiscoveryEnrichmentUseCase {
 
   async updateProfile(
     principal: AuthenticatedPrincipal,
-    input: { displayName?: string; bio?: string | null; isPrivate?: boolean },
+    input: {
+      displayName?: string;
+      bio?: string | null;
+      avatarAssetKey?: string | null;
+      bannerAssetKey?: string | null;
+      accentTheme?: "amber" | "rose" | "emerald" | "sky" | "violet";
+      pinnedFavoriteTitleIds?: string[];
+      showPassportPublicly?: boolean;
+      isPrivate?: boolean;
+    },
   ): Promise<UserAccount> {
     if (!this.userRepo.updateProfile) {
       throw new NotFoundError("User", principal.userId);
@@ -238,6 +247,19 @@ export class DiscoveryEnrichmentUseCase {
     const updated = await this.userRepo.updateProfile(principal.userId, {
       ...(input.displayName !== undefined ? { displayName: input.displayName.trim() } : {}),
       ...(input.bio !== undefined ? { bio: input.bio ? input.bio.trim() : null } : {}),
+      ...(input.avatarAssetKey !== undefined
+        ? { avatarAssetKey: input.avatarAssetKey ? input.avatarAssetKey.trim() : null }
+        : {}),
+      ...(input.bannerAssetKey !== undefined
+        ? { bannerAssetKey: input.bannerAssetKey ? input.bannerAssetKey.trim() : null }
+        : {}),
+      ...(input.accentTheme !== undefined ? { accentTheme: input.accentTheme } : {}),
+      ...(input.pinnedFavoriteTitleIds !== undefined
+        ? { pinnedFavoriteTitleIds: [...new Set(input.pinnedFavoriteTitleIds)].slice(0, 4) }
+        : {}),
+      ...(input.showPassportPublicly !== undefined
+        ? { showPassportPublicly: input.showPassportPublicly }
+        : {}),
       ...(input.isPrivate !== undefined ? { isPrivate: input.isPrivate } : {}),
     });
     if (!updated) {

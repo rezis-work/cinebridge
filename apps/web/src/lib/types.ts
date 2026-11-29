@@ -153,6 +153,10 @@ export interface CurrentAccountDto {
     displayName: string;
     bio: string | null;
     avatarAssetKey: string | null;
+    bannerAssetKey?: string | null;
+    accentTheme?: "amber" | "rose" | "emerald" | "sky" | "violet";
+    pinnedFavoriteTitleIds?: string[];
+    showPassportPublicly?: boolean;
     isPrivate: boolean;
   };
   preference: {
