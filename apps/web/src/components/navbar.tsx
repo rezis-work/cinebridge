@@ -52,6 +52,13 @@ const CORE_NAV = [
 
 const PERSONAL_EXPLORE = [
   {
+    href: "/atlas",
+    labelKey: "nav.atlas",
+    description: "Interactive scratch-off World Cinema Map & country passport",
+    icon: Globe,
+    accent: "text-amber-300 bg-amber-500/20",
+  },
+  {
     href: "/daily",
     labelKey: "nav.daily",
     description: "Daily mystery movie game, streaks & friend leaderboards",

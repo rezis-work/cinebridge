@@ -59,19 +59,51 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
       );
       if (deps.prisma && showcase.profile?.userId) {
         try {
-          const [picksCount, dailySolvedCount, bracketsCount] = await Promise.all([
-            deps.prisma.predictionPick.count({
-              where: { userId: showcase.profile.userId },
-            }),
-            deps.prisma.dailyChallengeAttempt.count({
-              where: { userId: showcase.profile.userId, solved: true },
-            }),
-            deps.prisma.bracketTournament.count({
-              where: { creatorUserId: showcase.profile.userId },
-            }),
-          ]);
+          const [picksCount, dailySolvedCount, bracketsCount, watchedCountryRows] =
+            await Promise.all([
+              deps.prisma.predictionPick.count({
+                where: { userId: showcase.profile.userId },
+              }),
+              deps.prisma.dailyChallengeAttempt.count({
+                where: { userId: showcase.profile.userId, solved: true },
+              }),
+              deps.prisma.bracketTournament.count({
+                where: { creatorUserId: showcase.profile.userId },
+              }),
+              deps.prisma.watchEntry.findMany({
+                where: {
+                  userId: showcase.profile.userId,
+                  status: { in: ["WATCHED", "REWATCH", "WATCHING"] },
+                },
+                select: { title: { select: { originCountries: true } } },
+                take: 300,
+              }),
+            ]);
+          const exploredCountries = new Set<string>();
+          for (const row of watchedCountryRows) {
+            for (const c of row.title.originCountries) {
+              const code = c.trim().toUpperCase();
+              if (/^[A-Z]{2}$/.test(code)) exploredCountries.add(code);
+            }
+          }
           if (Array.isArray(showcase.passport?.earnedBadges)) {
             const extraBadges: Array<{ code: string; titleEn: string; descriptionEn: string }> = [];
+            if (
+              exploredCountries.size >= 5 &&
+              !showcase.passport.earnedBadges.some((b) => b.code === "WORLD_ATLAS_EXPLORER")
+            ) {
+              const atlasTitle =
+                exploredCountries.size >= 25
+                  ? "Cinema Cartographer"
+                  : exploredCountries.size >= 12
+                    ? "Global Cinephile"
+                    : "World Cinema Explorer";
+              extraBadges.push({
+                code: "WORLD_ATLAS_EXPLORER",
+                titleEn: atlasTitle,
+                descriptionEn: `Watched films from ${exploredCountries.size} countries on World Cinema Atlas`,
+              });
+            }
             if (
               bracketsCount >= 1 &&
               !showcase.passport.earnedBadges.some((b) => b.code === "TOURNAMENT_CURATOR")
