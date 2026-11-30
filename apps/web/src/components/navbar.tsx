@@ -28,6 +28,7 @@ import {
   Settings,
   Shield,
   Sparkles,
+  Swords,
   Ticket,
   Trophy,
   User,
@@ -95,6 +96,13 @@ const PERSONAL_EXPLORE = [
 ] as const;
 
 const COMMUNITY_EXPLORE = [
+  {
+    href: "/brackets",
+    labelKey: "nav.brackets",
+    description: "16-film knockout tournaments & global Elo rankings",
+    icon: Swords,
+    accent: "text-orange-300 bg-orange-500/20",
+  },
   {
     href: "/predictions",
     labelKey: "nav.predictions",

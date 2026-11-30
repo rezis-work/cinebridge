@@ -59,16 +59,29 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
       );
       if (deps.prisma && showcase.profile?.userId) {
         try {
-          const [picksCount, dailySolvedCount] = await Promise.all([
+          const [picksCount, dailySolvedCount, bracketsCount] = await Promise.all([
             deps.prisma.predictionPick.count({
               where: { userId: showcase.profile.userId },
             }),
             deps.prisma.dailyChallengeAttempt.count({
               where: { userId: showcase.profile.userId, solved: true },
             }),
+            deps.prisma.bracketTournament.count({
+              where: { creatorUserId: showcase.profile.userId },
+            }),
           ]);
           if (Array.isArray(showcase.passport?.earnedBadges)) {
             const extraBadges: Array<{ code: string; titleEn: string; descriptionEn: string }> = [];
+            if (
+              bracketsCount >= 1 &&
+              !showcase.passport.earnedBadges.some((b) => b.code === "TOURNAMENT_CURATOR")
+            ) {
+              extraBadges.push({
+                code: "TOURNAMENT_CURATOR",
+                titleEn: bracketsCount >= 5 ? "Bracket Grandmaster" : "Tournament Curator",
+                descriptionEn: `Crowned ${bracketsCount} CineBracket movie ${bracketsCount === 1 ? "champion" : "champions"}`,
+              });
+            }
             if (
               dailySolvedCount >= 1 &&
               !showcase.passport.earnedBadges.some((b) => b.code === "DAILY_CINEPHILE")

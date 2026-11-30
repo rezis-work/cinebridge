@@ -60,6 +60,7 @@ import { createWrappedRouter } from "./routes/wrapped.router.js";
 import { createPredictionsRouter } from "./routes/predictions.router.js";
 import { createAlertsRouter } from "./routes/alerts.router.js";
 import { createDailyRouter } from "./routes/daily.router.js";
+import { createBracketsRouter } from "./routes/brackets.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -285,6 +286,14 @@ export function createExpressApp(
 
   app.use(
     createDailyRouter({
+      optionalAuth,
+      prisma: prismaClient,
+    }),
+  );
+
+  app.use(
+    createBracketsRouter({
+      requireAuth,
       optionalAuth,
       prisma: prismaClient,
     }),

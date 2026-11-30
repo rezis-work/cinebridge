@@ -1934,3 +1934,51 @@ model DailyChallengeAttempt {
   @@index([userId, puzzleDate(sort: Desc)])
   @@map("daily_challenge_attempts")
 }
+
+// ============================================================
+// CineBracket — 16-Film Knockout Tournaments & Global Elo
+// ============================================================
+
+model TitleEloRating {
+  titleId   String   @id @map("title_id") @db.Uuid
+  elo       Float    @default(1500)
+  wins      Int      @default(0)
+  losses    Int      @default(0)
+  matches   Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([elo(sort: Desc)])
+  @@map("title_elo_ratings")
+}
+
+model TitleMatchupStat {
+  id        String   @id @default(uuid()) @db.Uuid
+  titleAId  String   @map("title_a_id") @db.Uuid
+  titleBId  String   @map("title_b_id") @db.Uuid
+  winsA     Int      @default(0) @map("wins_a")
+  winsB     Int      @default(0) @map("wins_b")
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([titleAId, titleBId])
+  @@map("title_matchup_stats")
+}
+
+model BracketTournament {
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique @db.VarChar(16)
+  themeKey        String   @map("theme_key") @db.VarChar(48)
+  name            String   @db.VarChar(140)
+  creatorUserId   String?  @map("creator_user_id") @db.Uuid
+  creatorName     String   @default("Cinephile") @map("creator_name") @db.VarChar(80)
+  seedTitleIds    String[] @default([]) @map("seed_title_ids") @db.Uuid
+  championTitleId String?  @map("champion_title_id") @db.Uuid
+  runnerUpTitleId String?  @map("runner_up_title_id") @db.Uuid
+  rounds          Json     @default("[]")
+  playsCount      Int      @default(1) @map("plays_count")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([creatorUserId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("bracket_tournaments")
+}
