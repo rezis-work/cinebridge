@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, Loader2, Sparkles, Tv, X } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { STREAMING_SERVICES } from "@/lib/streaming-services";
@@ -15,6 +16,11 @@ export function MySubscriptionsModal({ open, onClose, onSaved }: MySubscriptions
   const { selectedStreamingServices, setSelectedStreamingServices, country, account } = useAuth();
   const [draft, setDraft] = useState<string[]>(selectedStreamingServices);
   const [saving, setSaving] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (open) {
@@ -24,14 +30,19 @@ export function MySubscriptionsModal({ open, onClose, onSaved }: MySubscriptions
 
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
 
   const toggleService = (key: string) => {
     setDraft((prev) =>
@@ -50,21 +61,20 @@ export function MySubscriptionsModal({ open, onClose, onSaved }: MySubscriptions
     }
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[90] flex items-end justify-center sm:items-center sm:p-4"
+      className="fixed inset-0 z-[120] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Pick your streaming subscriptions"
     >
-      <button
-        type="button"
-        aria-label="Close subscriptions picker"
+      <div
+        aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 bg-black/80 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/80 backdrop-blur-sm"
       />
 
-      <div className="relative z-10 max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-white/15 bg-[#0c101a] p-5 shadow-2xl sm:rounded-3xl sm:p-6">
+      <div className="relative z-10 max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-white/15 bg-[#0c101a] p-5 shadow-2xl sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-400/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-200">
@@ -165,6 +175,7 @@ export function MySubscriptionsModal({ open, onClose, onSaved }: MySubscriptions
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
