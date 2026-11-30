@@ -59,29 +59,40 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
       );
       if (deps.prisma && showcase.profile?.userId) {
         try {
-          const [picksCount, dailySolvedCount, bracketsCount, watchedCountryRows, connectionSolves] =
-            await Promise.all([
-              deps.prisma.predictionPick.count({
-                where: { userId: showcase.profile.userId },
-              }),
-              deps.prisma.dailyChallengeAttempt.count({
-                where: { userId: showcase.profile.userId, solved: true },
-              }),
-              deps.prisma.bracketTournament.count({
-                where: { creatorUserId: showcase.profile.userId },
-              }),
-              deps.prisma.watchEntry.findMany({
-                where: {
-                  userId: showcase.profile.userId,
-                  status: { in: ["WATCHED", "REWATCH", "WATCHING"] },
-                },
-                select: { title: { select: { originCountries: true } } },
-                take: 300,
-              }),
-              deps.prisma.connectionChallengeSolve.count({
-                where: { userId: showcase.profile.userId },
-              }),
-            ]);
+          const [
+            picksCount,
+            dailySolvedCount,
+            bracketsCount,
+            watchedCountryRows,
+            connectionSolves,
+            bestBingoCard,
+          ] = await Promise.all([
+            deps.prisma.predictionPick.count({
+              where: { userId: showcase.profile.userId },
+            }),
+            deps.prisma.dailyChallengeAttempt.count({
+              where: { userId: showcase.profile.userId, solved: true },
+            }),
+            deps.prisma.bracketTournament.count({
+              where: { creatorUserId: showcase.profile.userId },
+            }),
+            deps.prisma.watchEntry.findMany({
+              where: {
+                userId: showcase.profile.userId,
+                status: { in: ["WATCHED", "REWATCH", "WATCHING"] },
+              },
+              select: { title: { select: { originCountries: true } } },
+              take: 300,
+            }),
+            deps.prisma.connectionChallengeSolve.count({
+              where: { userId: showcase.profile.userId },
+            }),
+            deps.prisma.cinemaBingoCard.findFirst({
+              where: { userId: showcase.profile.userId, bingoLines: { gte: 1 } },
+              orderBy: [{ isBlackout: "desc" }, { bingoLines: "desc" }],
+              select: { bingoLines: true, isBlackout: true, completedCount: true },
+            }),
+          ]);
           const exploredCountries = new Set<string>();
           for (const row of watchedCountryRows) {
             for (const c of row.title.originCountries) {
@@ -91,6 +102,21 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
           }
           if (Array.isArray(showcase.passport?.earnedBadges)) {
             const extraBadges: Array<{ code: string; titleEn: string; descriptionEn: string }> = [];
+            if (
+              bestBingoCard &&
+              !showcase.passport.earnedBadges.some((b) => b.code === "BINGO_CHAMPION")
+            ) {
+              const bingoTitle = bestBingoCard.isBlackout
+                ? "Bingo Blackout Legend"
+                : bestBingoCard.bingoLines >= 3
+                  ? "Bingo Champion"
+                  : "Cinema Bingo Winner";
+              extraBadges.push({
+                code: "BINGO_CHAMPION",
+                titleEn: bingoTitle,
+                descriptionEn: `Completed ${bestBingoCard.bingoLines} Bingo ${bestBingoCard.bingoLines === 1 ? "line" : "lines"} (${bestBingoCard.completedCount}/25 squares)`,
+              });
+            }
             if (
               connectionSolves >= 1 &&
               !showcase.passport.earnedBadges.some((b) => b.code === "CINEMA_CONNECTOR")

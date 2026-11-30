@@ -63,6 +63,7 @@ import { createDailyRouter } from "./routes/daily.router.js";
 import { createBracketsRouter } from "./routes/brackets.router.js";
 import { createAtlasRouter } from "./routes/atlas.router.js";
 import { createConnectionsRouter } from "./routes/connections.router.js";
+import { createBingoRouter } from "./routes/bingo.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -310,6 +311,14 @@ export function createExpressApp(
 
   app.use(
     createConnectionsRouter({
+      optionalAuth,
+      prisma: prismaClient,
+    }),
+  );
+
+  app.use(
+    createBingoRouter({
+      requireAuth,
       optionalAuth,
       prisma: prismaClient,
     }),

@@ -2004,3 +2004,24 @@ model ConnectionChallengeSolve {
   @@index([userId, createdAt(sort: Desc)])
   @@map("connection_challenge_solves")
 }
+
+// ============================================================
+// Interactive 5x5 Cinema Bingo Challenge
+// ============================================================
+
+model CinemaBingoCard {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  year           Int      @default(2026)
+  themeKey       String   @default("cinephile_2026") @map("theme_key") @db.VarChar(48)
+  manualStamps   Json     @default("{}") @map("manual_stamps")
+  completedCount Int      @default(0) @map("completed_count")
+  bingoLines     Int      @default(0) @map("bingo_lines")
+  isBlackout     Boolean  @default(false) @map("is_blackout")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([userId, year, themeKey])
+  @@index([year, bingoLines(sort: Desc), completedCount(sort: Desc)])
+  @@map("cinema_bingo_cards")
+}

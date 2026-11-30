@@ -18,6 +18,7 @@ import {
   Gamepad2,
   GitBranch,
   Globe,
+  Grid3X3,
   LayoutGrid,
   LogOut,
   Menu,
@@ -58,6 +59,13 @@ const PERSONAL_EXPLORE = [
     description: "Interactive scratch-off World Cinema Map & country passport",
     icon: Globe,
     accent: "text-amber-300 bg-amber-500/20",
+  },
+  {
+    href: "/bingo",
+    labelKey: "nav.bingo",
+    description: "Interactive 5×5 poster-stamped Film Bingo challenge",
+    icon: Grid3X3,
+    accent: "text-fuchsia-300 bg-fuchsia-500/20",
   },
   {
     href: "/daily",
