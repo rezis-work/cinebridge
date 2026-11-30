@@ -119,7 +119,7 @@ export function AlertsBell() {
 
   if (!account) return null;
 
-  const badgeCount = (data?.unreadCount ?? 0) + (data?.releaseRadar.length ? 1 : 0);
+  const badgeCount = data?.unreadCount ?? 0;
 
   const toggleSetting = async (key: keyof AlertSettings) => {
     if (!data) return;
@@ -237,11 +237,20 @@ export function AlertsBell() {
   };
 
   const handleMarkAllRead = async () => {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            unreadCount: 0,
+            alerts: prev.alerts.map((a) => ({ ...a, unread: false })),
+          }
+        : prev,
+    );
     try {
       await apiRequest("/v1/alerts/mark-read", { method: "POST" });
       await loadCenter();
     } catch {
-      // Ignore
+      // Non-fatal
     }
   };
 
