@@ -1982,3 +1982,25 @@ model BracketTournament {
   @@index([createdAt(sort: Desc)])
   @@map("bracket_tournaments")
 }
+
+// ============================================================
+// Six Degrees of Cinema — Path Challenge Solves
+// ============================================================
+
+model ConnectionChallengeSolve {
+  id            String   @id @default(uuid()) @db.Uuid
+  puzzleDate    String   @map("puzzle_date") @db.VarChar(10)
+  userId        String?  @map("user_id") @db.Uuid
+  guestToken    String?  @map("guest_token") @db.VarChar(64)
+  startPersonId String   @map("start_person_id") @db.Uuid
+  endPersonId   String   @map("end_person_id") @db.Uuid
+  hopsUsed      Int      @map("hops_used")
+  optimalHops   Int      @map("optimal_hops")
+  pathTitleIds  String[] @default([]) @map("path_title_ids") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([puzzleDate, userId])
+  @@index([puzzleDate, hopsUsed])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("connection_challenge_solves")
+}

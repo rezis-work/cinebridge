@@ -59,7 +59,7 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
       );
       if (deps.prisma && showcase.profile?.userId) {
         try {
-          const [picksCount, dailySolvedCount, bracketsCount, watchedCountryRows] =
+          const [picksCount, dailySolvedCount, bracketsCount, watchedCountryRows, connectionSolves] =
             await Promise.all([
               deps.prisma.predictionPick.count({
                 where: { userId: showcase.profile.userId },
@@ -78,6 +78,9 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
                 select: { title: { select: { originCountries: true } } },
                 take: 300,
               }),
+              deps.prisma.connectionChallengeSolve.count({
+                where: { userId: showcase.profile.userId },
+              }),
             ]);
           const exploredCountries = new Set<string>();
           for (const row of watchedCountryRows) {
@@ -88,6 +91,16 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
           }
           if (Array.isArray(showcase.passport?.earnedBadges)) {
             const extraBadges: Array<{ code: string; titleEn: string; descriptionEn: string }> = [];
+            if (
+              connectionSolves >= 1 &&
+              !showcase.passport.earnedBadges.some((b) => b.code === "CINEMA_CONNECTOR")
+            ) {
+              extraBadges.push({
+                code: "CINEMA_CONNECTOR",
+                titleEn: connectionSolves >= 5 ? "Six Degrees Master" : "Cinema Connector",
+                descriptionEn: `Solved ${connectionSolves} Six Degrees of Cinema path ${connectionSolves === 1 ? "challenge" : "challenges"}`,
+              });
+            }
             if (
               exploredCountries.size >= 5 &&
               !showcase.passport.earnedBadges.some((b) => b.code === "WORLD_ATLAS_EXPLORER")

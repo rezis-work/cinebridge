@@ -16,6 +16,7 @@ import {
   Flame,
   FolderHeart,
   Gamepad2,
+  GitBranch,
   Globe,
   LayoutGrid,
   LogOut,
@@ -103,6 +104,13 @@ const PERSONAL_EXPLORE = [
 ] as const;
 
 const COMMUNITY_EXPLORE = [
+  {
+    href: "/connections",
+    labelKey: "nav.connections",
+    description: "Six Degrees path finder & Link It! movie puzzle",
+    icon: GitBranch,
+    accent: "text-sky-300 bg-sky-500/20",
+  },
   {
     href: "/brackets",
     labelKey: "nav.brackets",

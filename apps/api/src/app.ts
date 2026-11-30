@@ -62,6 +62,7 @@ import { createAlertsRouter } from "./routes/alerts.router.js";
 import { createDailyRouter } from "./routes/daily.router.js";
 import { createBracketsRouter } from "./routes/brackets.router.js";
 import { createAtlasRouter } from "./routes/atlas.router.js";
+import { createConnectionsRouter } from "./routes/connections.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -302,6 +303,13 @@ export function createExpressApp(
 
   app.use(
     createAtlasRouter({
+      optionalAuth,
+      prisma: prismaClient,
+    }),
+  );
+
+  app.use(
+    createConnectionsRouter({
       optionalAuth,
       prisma: prismaClient,
     }),
