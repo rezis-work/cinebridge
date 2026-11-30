@@ -13,7 +13,6 @@ import {
   Globe,
   Loader2,
   MapPin,
-  Search,
   Shuffle,
   Sparkles,
   Star,
@@ -21,38 +20,16 @@ import {
   X,
 } from "lucide-react";
 import { apiRequest, optimizePosterUrl } from "@/lib/api-client";
-import worldMapData from "@/lib/world-map-paths.json";
 import { useAuth } from "@/components/auth-provider";
-
-interface MapCountryShape {
-  code: string;
-  name: string;
-  d: string;
-  cx: number;
-  cy: number;
-}
-
-interface MapPin {
-  code: string;
-  name: string;
-  cx: number;
-  cy: number;
-}
-
-interface CountryStatDto {
-  code: string;
-  continent: string | null;
-  watchedCount: number;
-  catalogCount: number;
-  avgRating: number | null;
-  sampleTitles: Array<{
-    id: string;
-    canonicalTitle: string;
-    releaseYear: number | null;
-    posterUrl: string | null;
-    userRating: number | null;
-  }>;
-}
+import {
+  codeToFlag,
+  getCountryName,
+  getLensCountryFill,
+  InteractiveWorldMap,
+  MAP_COUNTRIES,
+  type AtlasCountryStat,
+  type MapLens,
+} from "@/components/atlas/interactive-world-map";
 
 interface ContinentDto {
   key: string;
@@ -76,7 +53,7 @@ interface AtlasOverviewResponse {
     nextTierGoal: number | null;
   };
   continents: ContinentDto[];
-  countries: CountryStatDto[];
+  countries: AtlasCountryStat[];
   catalogCounts: Record<string, number>;
 }
 
@@ -137,42 +114,6 @@ interface ExplorerLeaderboardEntry {
   isViewer: boolean;
 }
 
-const MAP_COUNTRIES = worldMapData.countries as MapCountryShape[];
-const MAP_PINS = worldMapData.pins as MapPin[];
-
-const COUNTRY_NAMES: Record<string, string> = Object.fromEntries([
-  ...MAP_COUNTRIES.map((c) => [c.code, c.name]),
-  ...MAP_PINS.map((p) => [p.code, p.name]),
-]);
-
-function codeToFlag(code: string): string {
-  const upper = code.toUpperCase();
-  if (!/^[A-Z]{2}$/.test(upper)) return "🌍";
-  const a = 0x1f1e6 + upper.charCodeAt(0) - 65;
-  const b = 0x1f1e6 + upper.charCodeAt(1) - 65;
-  return String.fromCodePoint(a, b);
-}
-
-function getCountryName(code: string): string {
-  return COUNTRY_NAMES[code.toUpperCase()] ?? code.toUpperCase();
-}
-
-function getCountryFill(
-  watchedCount: number,
-  catalogCount: number,
-  isCatalogMode: boolean,
-  selected: boolean,
-  hovered: boolean,
-): string {
-  if (selected) return "#fde68a";
-  const metric = isCatalogMode ? catalogCount : watchedCount;
-  if (metric >= 10) return hovered ? "#fcd34d" : "#fbbf24";
-  if (metric >= 3) return hovered ? "#f59e0b" : "#d97706";
-  if (metric >= 1) return hovered ? "#d97706" : "#9a3412";
-  if (catalogCount > 0) return hovered ? "#334155" : "#1b2436";
-  return hovered ? "#1e293b" : "#101521";
-}
-
 function WorldAtlasContent() {
   const { account } = useAuth();
   const searchParams = useSearchParams();
@@ -180,13 +121,12 @@ function WorldAtlasContent() {
 
   const [overview, setOverview] = useState<AtlasOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [hoveredCode, setHoveredCode] = useState<string | null>(null);
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [dossier, setDossier] = useState<CountryDossierResponse | null>(null);
   const [loadingDossier, setLoadingDossier] = useState(false);
 
   const [continentFilter, setContinentFilter] = useState<string>("ALL");
-  const [countrySearch, setCountrySearch] = useState("");
+  const [mapLens, setMapLens] = useState<MapLens>("watched");
   const [stampRec, setStampRec] = useState<StampNextRecommendation | null>(null);
   const [stamping, setStamping] = useState(false);
   const [seenStampCodes, setSeenStampCodes] = useState<string[]>([]);
@@ -288,7 +228,7 @@ function WorldAtlasContent() {
   };
 
   const watchedByCode = useMemo(() => {
-    const map = new Map<string, CountryStatDto>();
+    const map = new Map<string, AtlasCountryStat>();
     for (const c of overview?.countries ?? []) {
       map.set(c.code.toUpperCase(), c);
     }
@@ -314,7 +254,6 @@ function WorldAtlasContent() {
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, 1600, 960);
 
-      // Header
       ctx.fillStyle = "#fbbf24";
       ctx.font = "800 28px system-ui, -apple-system, sans-serif";
       ctx.fillText("CINEBRIDGE · WORLD CINEMA ATLAS", 64, 78);
@@ -326,23 +265,29 @@ function WorldAtlasContent() {
         : `Global Cinema Map — ${overview.summary.totalCatalogCountries} Countries`;
       ctx.fillText(headline, 64, 134);
 
-      // Render real Natural Earth paths using Path2D
       ctx.save();
       ctx.translate(80, 175);
       ctx.scale(1.44, 1.32);
       for (const shape of MAP_COUNTRIES) {
-        const w = watchedByCode.get(shape.code)?.watchedCount ?? 0;
+        const stat = watchedByCode.get(shape.code);
         const cat = overview.catalogCounts[shape.code] ?? 0;
         const p2d = new Path2D(shape.d);
-        ctx.fillStyle = getCountryFill(w, cat, isCatalogMode, false, false);
+        ctx.fillStyle = getLensCountryFill(
+          mapLens,
+          stat?.watchedCount ?? 0,
+          stat?.avgRating ?? null,
+          cat,
+          Boolean(isCatalogMode),
+          false,
+          false,
+        );
         ctx.fill(p2d);
-        ctx.strokeStyle = "rgba(255,255,255,0.12)";
+        ctx.strokeStyle = "rgba(255,255,255,0.14)";
         ctx.lineWidth = 0.6;
         ctx.stroke(p2d);
       }
       ctx.restore();
 
-      // Footer stats
       ctx.fillStyle = "#cbd5e1";
       ctx.font = "700 24px system-ui, -apple-system, sans-serif";
       ctx.fillText(
@@ -372,29 +317,6 @@ function WorldAtlasContent() {
     }
   };
 
-  const quickSearchMatches = useMemo(() => {
-    const q = countrySearch.trim().toLowerCase();
-    if (!q) return [];
-    const all = [
-      ...MAP_COUNTRIES.map((c) => ({ code: c.code, name: c.name })),
-      ...MAP_PINS.map((p) => ({ code: p.code, name: p.name })),
-    ];
-    return all
-      .filter((c) => c.name.toLowerCase().includes(q) || c.code.toLowerCase() === q)
-      .slice(0, 6);
-  }, [countrySearch]);
-
-  const hoveredInfo = hoveredCode
-    ? {
-        code: hoveredCode,
-        name: getCountryName(hoveredCode),
-        flag: codeToFlag(hoveredCode),
-        watched: watchedByCode.get(hoveredCode)?.watchedCount ?? 0,
-        avgRating: watchedByCode.get(hoveredCode)?.avgRating ?? null,
-        catalog: overview?.catalogCounts[hoveredCode] ?? 0,
-      }
-    : null;
-
   return (
     <div className="mx-auto max-w-7xl space-y-6 pb-12">
       {/* Hero Header */}
@@ -419,12 +341,11 @@ function WorldAtlasContent() {
             </h1>
             <p className="max-w-2xl text-xs leading-relaxed text-slate-300 sm:text-sm">
               {isCatalogMode
-                ? "Exploring CineBridge's global cinema catalog. Sign in to light up your personal country map, track continents unlocked, and stamp new nations!"
-                : "Click any glowing or dark country to inspect films you've watched and discover acclaimed unseen gems to stamp new nations onto your Cinema Passport."}
+                ? "Zoom, pan, and explore CineBridge's global cinema catalog. Sign in to light up your personal country map, track star ratings by nation, and stamp new countries!"
+                : "Zoom, pan, switch lenses (Watched / Ratings / Catalog), fly between continents, and click any country to inspect watched films & unseen gems."}
             </p>
           </div>
 
-          {/* Action Buttons */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -590,185 +511,24 @@ function WorldAtlasContent() {
         </div>
       )}
 
-      {/* Interactive World Map + Country Dossier Grid */}
+      {/* Interactive Zoomable World Map + Country Dossier Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Map Canvas Column */}
         <section className="space-y-4 lg:col-span-8">
-          <div className="overflow-hidden rounded-3xl border border-white/10 bg-[#090d17] p-4 sm:p-5">
-            {/* Map Controls: Search + Heatmap Legend */}
-            <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative w-full sm:w-64">
-                <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={countrySearch}
-                  onChange={(e) => setCountrySearch(e.target.value)}
-                  placeholder="Jump to country (e.g. Georgia, Japan)…"
-                  className="w-full rounded-xl border border-white/10 bg-[#0d1220] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-                />
-                {quickSearchMatches.length > 0 && (
-                  <div className="absolute inset-x-0 top-full z-20 mt-1 rounded-xl border border-white/15 bg-[#0e1424] p-1 shadow-2xl">
-                    {quickSearchMatches.map((c) => (
-                      <button
-                        key={c.code}
-                        type="button"
-                        onClick={() => {
-                          setCountrySearch("");
-                          void openCountryDossier(c.code);
-                        }}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-amber-400/20 hover:text-amber-100"
-                      >
-                        <span>
-                          {codeToFlag(c.code)} {c.name}
-                        </span>
-                        <span className="font-mono text-[10px] text-slate-400">{c.code}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+          <InteractiveWorldMap
+            loading={loading}
+            isCatalogMode={Boolean(isCatalogMode)}
+            watchedByCode={watchedByCode}
+            catalogCounts={overview?.catalogCounts ?? {}}
+            selectedCode={selectedCode}
+            topCountryCode={overview?.summary.topCountry?.code ?? null}
+            activeContinent={continentFilter}
+            onSelectContinent={setContinentFilter}
+            onSelectCountry={(code) => void openCountryDossier(code)}
+            lens={mapLens}
+            onLensChange={setMapLens}
+          />
 
-              <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#1b2436] ring-1 ring-white/15" />
-                  Unexplored
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#9a3412]" />
-                  1–2 films
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#d97706]" />
-                  3–9 films
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#fbbf24]" />
-                  10+ films
-                </span>
-              </div>
-            </div>
-
-            {/* Interactive SVG World Map */}
-            <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-gradient-to-b from-[#070b15] to-[#0a1020]">
-              {loading ? (
-                <div className="flex aspect-[1000/520] items-center justify-center text-xs text-slate-400">
-                  <Loader2 className="mr-2 h-5 w-5 animate-spin text-amber-400" aria-hidden="true" />
-                  Drawing your World Cinema Atlas…
-                </div>
-              ) : (
-                <svg
-                  viewBox={`0 0 ${worldMapData.width} ${worldMapData.height}`}
-                  className="h-auto w-full select-none"
-                  role="img"
-                  aria-label="Interactive World Cinema Map"
-                >
-                  {/* Subtle ocean latitude grid lines */}
-                  {[130, 260, 390].map((y) => (
-                    <line
-                      key={y}
-                      x1="0"
-                      y1={y}
-                      x2="1000"
-                      y2={y}
-                      stroke="rgba(255,255,255,0.03)"
-                      strokeDasharray="4 6"
-                    />
-                  ))}
-
-                  {MAP_COUNTRIES.map((c) => {
-                    const watched = watchedByCode.get(c.code)?.watchedCount ?? 0;
-                    const catalog = overview?.catalogCounts[c.code] ?? 0;
-                    const isSelected = selectedCode === c.code;
-                    const isHovered = hoveredCode === c.code;
-                    const fill = getCountryFill(
-                      watched,
-                      catalog,
-                      Boolean(isCatalogMode),
-                      isSelected,
-                      isHovered,
-                    );
-                    return (
-                      <path
-                        key={c.code}
-                        d={c.d}
-                        fill={fill}
-                        stroke={
-                          isSelected
-                            ? "#ffffff"
-                            : isHovered
-                              ? "#fde68a"
-                              : "rgba(255,255,255,0.14)"
-                        }
-                        strokeWidth={isSelected ? 1.4 : isHovered ? 1 : 0.45}
-                        className="cursor-pointer transition-colors duration-200"
-                        onMouseEnter={() => setHoveredCode(c.code)}
-                        onMouseLeave={() => setHoveredCode(null)}
-                        onClick={() => void openCountryDossier(c.code)}
-                      />
-                    );
-                  })}
-
-                  {/* City-state cinema hotspots (Hong Kong, Singapore, Malta) */}
-                  {MAP_PINS.map((pin) => {
-                    const watched = watchedByCode.get(pin.code)?.watchedCount ?? 0;
-                    const catalog = overview?.catalogCounts[pin.code] ?? 0;
-                    const isSelected = selectedCode === pin.code;
-                    const isHovered = hoveredCode === pin.code;
-                    return (
-                      <circle
-                        key={pin.code}
-                        cx={pin.cx}
-                        cy={pin.cy}
-                        r={isSelected || isHovered ? 5.5 : 3.8}
-                        fill={getCountryFill(
-                          watched,
-                          catalog,
-                          Boolean(isCatalogMode),
-                          isSelected,
-                          isHovered,
-                        )}
-                        stroke="#fef08a"
-                        strokeWidth={1}
-                        className="cursor-pointer transition-all"
-                        onMouseEnter={() => setHoveredCode(pin.code)}
-                        onMouseLeave={() => setHoveredCode(null)}
-                        onClick={() => void openCountryDossier(pin.code)}
-                      />
-                    );
-                  })}
-                </svg>
-              )}
-
-              {/* Live Hover Status Strip */}
-              <div className="flex min-h-[38px] items-center justify-between border-t border-white/[0.06] bg-[#080c16]/95 px-3.5 py-2 text-xs">
-                {hoveredInfo ? (
-                  <>
-                    <span className="font-extrabold text-white">
-                      {hoveredInfo.flag} {hoveredInfo.name}
-                    </span>
-                    <span className="text-[11px] text-amber-200">
-                      {!isCatalogMode
-                        ? hoveredInfo.watched > 0
-                          ? `${hoveredInfo.watched} watched${hoveredInfo.avgRating ? ` · avg ★${hoveredInfo.avgRating}` : ""} · ${hoveredInfo.catalog} in catalog`
-                          : hoveredInfo.catalog > 0
-                            ? `Unexplored · ${hoveredInfo.catalog} films waiting in catalog — click to explore`
-                            : "Unexplored territory"
-                        : `${hoveredInfo.catalog} films in CineBridge catalog`}
-                    </span>
-                  </>
-                ) : (
-                  <span className="text-[11px] text-slate-400">
-                    Hover or click any country on the map to open its Cinema Dossier
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* 6 Continent Progress Cards */}
+          {/* 6 Continent Progress Cards (click to fly camera & filter Roulette!) */}
           {overview && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {overview.continents.map((cont) => {
@@ -806,7 +566,7 @@ function WorldAtlasContent() {
                     </div>
                     <p className="mt-1.5 text-[10px] text-slate-400">
                       {isCatalogMode
-                        ? "Click to filter Stamp Roulette"
+                        ? "Filter Stamp Roulette"
                         : `${cont.watchedFilms} films watched`}
                     </p>
                   </button>
@@ -816,9 +576,8 @@ function WorldAtlasContent() {
           )}
         </section>
 
-        {/* Right Column: Country Dossier OR World Explorers Leaderboard */}
+        {/* Right Column: Country Dossier + World Explorers Leaderboard */}
         <aside className="space-y-5 lg:col-span-4">
-          {/* Selected Country Cinema Dossier */}
           <div className="rounded-3xl border border-white/10 bg-[#0d111b] p-5">
             {selectedCode ? (
               loadingDossier ? (
@@ -948,12 +707,11 @@ function WorldAtlasContent() {
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-400/15 text-amber-300">
                   <MapPin className="h-6 w-6" aria-hidden="true" />
                 </div>
-                <h2 className="text-sm font-extrabold text-white">Click Any Country to Inspect</h2>
+                <h2 className="text-sm font-extrabold text-white">Click Any Country to Fly There</h2>
                 <p className="text-xs text-slate-400">
-                  Tap a glowing country to revisit films you&apos;ve seen, or tap a dark country to
-                  discover acclaimed cinema from that nation!
+                  Tap any country on the map — or pick a cinema powerhouse below — to smoothly zoom
+                  in and inspect its films!
                 </p>
-                {/* Quick Cinema Powerhouse Shortcuts */}
                 <div className="flex flex-wrap justify-center gap-1.5 pt-2">
                   {["GE", "KR", "JP", "FR", "IT", "IR", "GB", "US", "MX", "IN"].map((code) => (
                     <button
