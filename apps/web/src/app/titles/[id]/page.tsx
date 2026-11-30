@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { MySubscriptionsModal } from "@/components/streaming/my-subscriptions-modal";
+import { TitleAIFilmStudies } from "@/components/title/title-ai-film-studies";
 import {
   TitleReviewsDiscussion,
   type PlatformAggregateDto,
@@ -1043,6 +1044,13 @@ export default function TitleDetailPage() {
           )}
         </section>
       </div>
+
+      {/* AI ENDING EXPLAINED & PERSONALIZED FILM STUDIES COMPANION */}
+      <TitleAIFilmStudies
+        titleId={detail.id}
+        titleName={detail.canonicalTitle}
+        isSignedIn={Boolean(account)}
+      />
 
       {/* REVIEWS & COMMUNITY DISCUSSION HUB */}
       <TitleReviewsDiscussion

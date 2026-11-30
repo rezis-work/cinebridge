@@ -26,6 +26,7 @@ import {
   Newspaper,
   PanelBottom,
   PanelTop,
+  ScanSearch,
   Search,
   Settings,
   Shield,
@@ -53,6 +54,13 @@ const CORE_NAV = [
 ] as const;
 
 const PERSONAL_EXPLORE = [
+  {
+    href: "/detective",
+    labelKey: "nav.detective",
+    description: "AI 'What Was That Movie?' scene & plot detective",
+    icon: ScanSearch,
+    accent: "text-sky-300 bg-sky-500/20",
+  },
   {
     href: "/atlas",
     labelKey: "nav.atlas",
