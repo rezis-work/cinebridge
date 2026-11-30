@@ -59,6 +59,7 @@ import { createMatchmakerRouter } from "./routes/matchmaker.router.js";
 import { createWrappedRouter } from "./routes/wrapped.router.js";
 import { createPredictionsRouter } from "./routes/predictions.router.js";
 import { createAlertsRouter } from "./routes/alerts.router.js";
+import { createDailyRouter } from "./routes/daily.router.js";
 
 export function createExpressApp(
   container: Container,
@@ -278,6 +279,13 @@ export function createExpressApp(
   app.use(
     createAlertsRouter({
       requireAuth,
+      prisma: prismaClient,
+    }),
+  );
+
+  app.use(
+    createDailyRouter({
+      optionalAuth,
       prisma: prismaClient,
     }),
   );

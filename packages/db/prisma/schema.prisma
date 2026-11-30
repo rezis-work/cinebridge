@@ -1906,3 +1906,31 @@ model PushSubscriptionRecord {
   @@index([userId])
   @@map("push_subscriptions")
 }
+
+// ============================================================
+// CineBridge Daily — Daily Movie Mystery Game
+// ============================================================
+
+model DailyChallengeAttempt {
+  id           String    @id @default(uuid()) @db.Uuid
+  puzzleDate   String    @map("puzzle_date") @db.VarChar(10)
+  puzzleNumber Int       @map("puzzle_number")
+  titleId      String    @map("title_id") @db.Uuid
+  userId       String?   @map("user_id") @db.Uuid
+  guestToken   String?   @map("guest_token") @db.VarChar(64)
+  guesses      Json      @default("[]")
+  solved       Boolean   @default(false)
+  completed    Boolean   @default(false)
+  attemptsUsed Int       @default(0) @map("attempts_used")
+  durationSec  Int?      @map("duration_sec")
+  startedAt    DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  completedAt  DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([puzzleDate, userId])
+  @@unique([puzzleDate, guestToken])
+  @@index([puzzleDate, solved, attemptsUsed])
+  @@index([userId, puzzleDate(sort: Desc)])
+  @@map("daily_challenge_attempts")
+}

@@ -15,6 +15,7 @@ import {
   ExternalLink,
   Flame,
   FolderHeart,
+  Gamepad2,
   Globe,
   LayoutGrid,
   LogOut,
@@ -49,6 +50,13 @@ const CORE_NAV = [
 ] as const;
 
 const PERSONAL_EXPLORE = [
+  {
+    href: "/daily",
+    labelKey: "nav.daily",
+    description: "Daily mystery movie game, streaks & friend leaderboards",
+    icon: Gamepad2,
+    accent: "text-emerald-300 bg-emerald-500/20",
+  },
   {
     href: "/wrapped",
     labelKey: "nav.wrapped",

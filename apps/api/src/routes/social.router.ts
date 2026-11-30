@@ -59,31 +59,51 @@ export function createSocialRouter(deps: SocialRouterDeps): Router {
       );
       if (deps.prisma && showcase.profile?.userId) {
         try {
-          const picksCount = await deps.prisma.predictionPick.count({
-            where: { userId: showcase.profile.userId },
-          });
-          if (
-            picksCount >= 3 &&
-            Array.isArray(showcase.passport?.earnedBadges) &&
-            !showcase.passport.earnedBadges.some((b) => b.code === "PREDICTION_LEAGUE")
-          ) {
-            const titleEn =
-              picksCount >= 7
-                ? "2026 Grand Oracle"
-                : picksCount >= 5
-                  ? "2026 Awards Insider"
-                  : "2026 Prediction League";
-            showcase.passport.earnedBadges = [
-              {
+          const [picksCount, dailySolvedCount] = await Promise.all([
+            deps.prisma.predictionPick.count({
+              where: { userId: showcase.profile.userId },
+            }),
+            deps.prisma.dailyChallengeAttempt.count({
+              where: { userId: showcase.profile.userId, solved: true },
+            }),
+          ]);
+          if (Array.isArray(showcase.passport?.earnedBadges)) {
+            const extraBadges: Array<{ code: string; titleEn: string; descriptionEn: string }> = [];
+            if (
+              dailySolvedCount >= 1 &&
+              !showcase.passport.earnedBadges.some((b) => b.code === "DAILY_CINEPHILE")
+            ) {
+              extraBadges.push({
+                code: "DAILY_CINEPHILE",
+                titleEn: dailySolvedCount >= 5 ? "CineDaily Master" : "Daily Cinephile",
+                descriptionEn: `Solved ${dailySolvedCount} CineBridge Daily mystery ${dailySolvedCount === 1 ? "film" : "films"}`,
+              });
+            }
+            if (
+              picksCount >= 3 &&
+              !showcase.passport.earnedBadges.some((b) => b.code === "PREDICTION_LEAGUE")
+            ) {
+              const titleEn =
+                picksCount >= 7
+                  ? "2026 Grand Oracle"
+                  : picksCount >= 5
+                    ? "2026 Awards Insider"
+                    : "2026 Prediction League";
+              extraBadges.push({
                 code: "PREDICTION_LEAGUE",
                 titleEn,
                 descriptionEn: `Locked in ${picksCount} seasonal Awards & Box Office predictions`,
-              },
-              ...showcase.passport.earnedBadges,
-            ].slice(0, 6);
+              });
+            }
+            if (extraBadges.length > 0) {
+              showcase.passport.earnedBadges = [
+                ...extraBadges,
+                ...showcase.passport.earnedBadges,
+              ].slice(0, 6);
+            }
           }
         } catch {
-          // Non-fatal: prediction badge enrichment is best-effort
+          // Non-fatal: badge enrichment is best-effort
         }
       }
       res.status(200).json(showcase);
