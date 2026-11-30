@@ -5,42 +5,35 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Bookmark,
-  Calendar,
   ChevronDown,
   Clapperboard,
-  Code2,
   Compass,
-  CreditCard,
   Download,
   ExternalLink,
-  Flame,
-  FolderHeart,
-  Gamepad2,
-  GitBranch,
   Globe,
-  Grid3X3,
   LayoutGrid,
   LogOut,
   Menu,
-  MessageSquare,
   Newspaper,
   PanelBottom,
   PanelTop,
-  ScanSearch,
   Search,
   Settings,
   Shield,
   Sparkles,
-  Swords,
   Ticket,
-  Trophy,
   User,
-  Users,
   X,
 } from "lucide-react";
+import {
+  EXPLORE_FEATURES,
+  PLATFORM_LINKS,
+  recordExploreVisit,
+} from "@/lib/explore-registry";
 import { t } from "@/lib/i18n";
 import { AlertsBell } from "./alerts/alerts-bell";
 import { useAuth } from "./auth-provider";
+import { ExploreDesktopPopover, ExploreMobileBrowser } from "./explore/explore-menu";
 import { useNavigationPreferences } from "./navigation-provider";
 import { AvatarDisplay } from "./profile/profile-theme";
 import { usePwaInstall } from "./pwa-provider";
@@ -52,143 +45,6 @@ const CORE_NAV = [
   { href: "/companion", labelKey: "nav.companion", icon: Sparkles },
   { href: "/library", labelKey: "nav.library", icon: Bookmark },
 ] as const;
-
-const PERSONAL_EXPLORE = [
-  {
-    href: "/detective",
-    labelKey: "nav.detective",
-    description: "AI 'What Was That Movie?' scene & plot detective",
-    icon: ScanSearch,
-    accent: "text-sky-300 bg-sky-500/20",
-  },
-  {
-    href: "/atlas",
-    labelKey: "nav.atlas",
-    description: "Interactive scratch-off World Cinema Map & country passport",
-    icon: Globe,
-    accent: "text-amber-300 bg-amber-500/20",
-  },
-  {
-    href: "/bingo",
-    labelKey: "nav.bingo",
-    description: "Interactive 5×5 poster-stamped Film Bingo challenge",
-    icon: Grid3X3,
-    accent: "text-fuchsia-300 bg-fuchsia-500/20",
-  },
-  {
-    href: "/daily",
-    labelKey: "nav.daily",
-    description: "Daily mystery movie game, streaks & friend leaderboards",
-    icon: Gamepad2,
-    accent: "text-emerald-300 bg-emerald-500/20",
-  },
-  {
-    href: "/wrapped",
-    labelKey: "nav.wrapped",
-    description: "6-card Cinema Story deck & 9:16 PNG export",
-    icon: Sparkles,
-    accent: "text-amber-300 bg-amber-400/20",
-  },
-  {
-    href: "/matchmaker",
-    labelKey: "nav.matchmaker",
-    description: "Tinder-style movie night swipe rooms with friends",
-    icon: Flame,
-    accent: "text-rose-300 bg-rose-500/20",
-  },
-  {
-    href: "/diary",
-    labelKey: "nav.diary",
-    description: "Private screenings, ticket stubs & cinema visits",
-    icon: Ticket,
-    accent: "text-amber-300 bg-amber-400/15",
-  },
-  {
-    href: "/collections",
-    labelKey: "nav.collections",
-    description: "Curated movie shelves & collaborative lists",
-    icon: FolderHeart,
-    accent: "text-violet-300 bg-violet-400/15",
-  },
-  {
-    href: "/calendar",
-    labelKey: "nav.calendar",
-    description: "Upcoming episode air dates & premieres",
-    icon: Calendar,
-    accent: "text-sky-300 bg-sky-400/15",
-  },
-] as const;
-
-const COMMUNITY_EXPLORE = [
-  {
-    href: "/connections",
-    labelKey: "nav.connections",
-    description: "Six Degrees path finder & Link It! movie puzzle",
-    icon: GitBranch,
-    accent: "text-sky-300 bg-sky-500/20",
-  },
-  {
-    href: "/brackets",
-    labelKey: "nav.brackets",
-    description: "16-film knockout tournaments & global Elo rankings",
-    icon: Swords,
-    accent: "text-orange-300 bg-orange-500/20",
-  },
-  {
-    href: "/predictions",
-    labelKey: "nav.predictions",
-    description: "Oscars, Golden Globes & Box Office prediction leagues",
-    icon: Trophy,
-    accent: "text-amber-300 bg-amber-500/20",
-  },
-  {
-    href: "/members",
-    labelKey: "nav.members",
-    description: "Find CineBridge friends, Taste Twins & archetypes",
-    icon: Users,
-    accent: "text-amber-300 bg-amber-400/15",
-  },
-  {
-    href: "/feed",
-    labelKey: "nav.community",
-    description: "Cinephile reviews, discussions & activity feed",
-    icon: MessageSquare,
-    accent: "text-emerald-300 bg-emerald-400/15",
-  },
-  {
-    href: "/people",
-    labelKey: "nav.people",
-    description: "Actors, directors, filmographies & press",
-    icon: User,
-    accent: "text-rose-300 bg-rose-400/15",
-  },
-  {
-    href: "/clubs",
-    labelKey: "nav.clubs",
-    description: "Film clubs, movie night polls & RSVPs",
-    icon: Users,
-    accent: "text-teal-300 bg-teal-400/15",
-  },
-] as const;
-
-const PLATFORM_EXPLORE = [
-  {
-    href: "/billing",
-    labelKey: "nav.plans",
-    description: "Memberships & cinema partners",
-    icon: CreditCard,
-    accent: "text-indigo-300 bg-indigo-400/15",
-  },
-  {
-    href: "/developer",
-    labelKey: "nav.developers",
-    description: "API keys, webhooks & SDKs",
-    icon: Code2,
-    accent: "text-cyan-300 bg-cyan-400/15",
-  },
-] as const;
-
-const ALL_EXPLORE_LINKS = [...PERSONAL_EXPLORE, ...COMMUNITY_EXPLORE, ...PLATFORM_EXPLORE];
 
 const REGIONS = [
   { code: "GE", label: "Georgia", currency: "GEL" },
@@ -209,12 +65,13 @@ export function Navbar() {
   const [commandOpen, setCommandOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
 
-  // Close menus/sheets automatically on route change
+  // Close menus/sheets automatically on route change + track recent Explore visits
   useEffect(() => {
     setOpenMenu(null);
     setMobileTopMenuOpen(false);
     setBottomSheetOpen(false);
     setCommandOpen(false);
+    recordExploreVisit(pathname);
   }, [pathname]);
 
   // Close popovers on outside click or Escape
@@ -240,7 +97,9 @@ export function Navbar() {
   }, []);
 
   const isExploreActive =
-    ALL_EXPLORE_LINKS.some((item) => pathname.startsWith(item.href)) ||
+    pathname === "/explore" ||
+    EXPLORE_FEATURES.some((item) => pathname.startsWith(item.href)) ||
+    PLATFORM_LINKS.some((item) => pathname.startsWith(item.href)) ||
     pathname.startsWith("/admin");
 
   return (
@@ -319,122 +178,12 @@ export function Navbar() {
               </button>
 
               {openMenu === "explore" && (
-                <div
-                  role="menu"
-                  className="absolute left-1/2 top-full mt-3 w-[540px] -translate-x-1/2 overflow-hidden rounded-3xl border border-white/[0.1] bg-[#0e121c] p-4 shadow-2xl shadow-black/80"
-                >
-                  <div className="grid grid-cols-2 gap-4">
-                    {/* Column 1: Personal */}
-                    <div>
-                      <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                        Personal &amp; Tracking
-                      </p>
-                      <div className="space-y-1">
-                        {PERSONAL_EXPLORE.map(({ href, labelKey, description, icon: Icon, accent }) => {
-                          const active = pathname.startsWith(href);
-                          return (
-                            <Link
-                              key={href}
-                              href={href}
-                              role="menuitem"
-                              onClick={() => setOpenMenu(null)}
-                              className={`flex items-start gap-2.5 rounded-xl px-2.5 py-2 transition ${
-                                active
-                                  ? "bg-amber-400/15 ring-1 ring-amber-400/30"
-                                  : "hover:bg-white/[0.06]"
-                              }`}
-                            >
-                              <span
-                                className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${accent}`}
-                              >
-                                <Icon className="h-4 w-4" aria-hidden="true" />
-                              </span>
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-white">
-                                  {t(locale, labelKey)}
-                                </p>
-                                <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
-                                  {description}
-                                </p>
-                              </div>
-                            </Link>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Column 2: Community & Talent */}
-                    <div>
-                      <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                        Community &amp; Talent
-                      </p>
-                      <div className="space-y-1">
-                        {COMMUNITY_EXPLORE.map(({ href, labelKey, description, icon: Icon, accent }) => {
-                          const active = pathname.startsWith(href);
-                          return (
-                            <Link
-                              key={href}
-                              href={href}
-                              role="menuitem"
-                              onClick={() => setOpenMenu(null)}
-                              className={`flex items-start gap-2.5 rounded-xl px-2.5 py-2 transition ${
-                                active
-                                  ? "bg-amber-400/15 ring-1 ring-amber-400/30"
-                                  : "hover:bg-white/[0.06]"
-                              }`}
-                            >
-                              <span
-                                className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${accent}`}
-                              >
-                                <Icon className="h-4 w-4" aria-hidden="true" />
-                              </span>
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-white">
-                                  {t(locale, labelKey)}
-                                </p>
-                                <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
-                                  {description}
-                                </p>
-                              </div>
-                            </Link>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Compact Platform Footer Strip */}
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
-                    <div className="flex items-center gap-1.5">
-                      {PLATFORM_EXPLORE.map(({ href, labelKey, icon: Icon }) => (
-                        <Link
-                          key={href}
-                          href={href}
-                          role="menuitem"
-                          onClick={() => setOpenMenu(null)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:border-white/20 hover:text-white"
-                        >
-                          <Icon className="h-3.5 w-3.5 text-slate-400" />
-                          {t(locale, labelKey)}
-                        </Link>
-                      ))}
-                    </div>
-
-                    {(account?.user.role === "ADMIN" || account?.user.role === "MODERATOR") && (
-                      <Link
-                        href="/admin"
-                        role="menuitem"
-                        onClick={() => setOpenMenu(null)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-400/10 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-400/20"
-                      >
-                        <Shield className="h-3.5 w-3.5" />
-                        {account.user.role === "ADMIN"
-                          ? t(locale, "nav.admin")
-                          : t(locale, "nav.moderation")}
-                      </Link>
-                    )}
-                  </div>
-                </div>
+                <ExploreDesktopPopover
+                  pathname={pathname}
+                  locale={locale}
+                  userRole={account?.user.role}
+                  onClose={() => setOpenMenu(null)}
+                />
               )}
             </div>
           </nav>
@@ -734,7 +483,7 @@ export function Navbar() {
 
         {/* Classic Mobile Top Drawer (active ONLY when mobileNavMode === "top") */}
         {mobileNavMode === "top" && mobileTopMenuOpen && (
-          <div className="border-t border-white/[0.08] bg-[#0a0d15] px-4 py-4 lg:hidden">
+          <div className="max-h-[82vh] overflow-y-auto border-t border-white/[0.08] bg-[#0a0d15] px-4 py-4 lg:hidden">
             <div className="mx-auto max-w-2xl space-y-4">
               <div className="grid grid-cols-2 gap-2">
                 {CORE_NAV.map(({ href, labelKey, icon: Icon }) => {
@@ -757,21 +506,12 @@ export function Navbar() {
                 })}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
-                {ALL_EXPLORE_LINKS.map(({ href, labelKey, icon: Icon, accent }) => (
-                  <Link
-                    key={href}
-                    href={href}
-                    onClick={() => setMobileTopMenuOpen(false)}
-                    className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/[0.06]"
-                  >
-                    <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${accent}`}>
-                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                    </span>
-                    <span className="truncate">{t(locale, labelKey)}</span>
-                  </Link>
-                ))}
-              </div>
+              <ExploreMobileBrowser
+                pathname={pathname}
+                locale={locale}
+                onNavigate={() => setMobileTopMenuOpen(false)}
+                compact
+              />
 
               <button
                 type="button"
@@ -886,36 +626,21 @@ export function Navbar() {
                   </button>
                 </div>
 
-                {/* Personal & Community Grid */}
-                <div className="mt-4 grid grid-cols-2 gap-2.5">
-                  {ALL_EXPLORE_LINKS.map(({ href, labelKey, icon: Icon, accent }) => {
-                    const active = pathname.startsWith(href);
-                    return (
-                      <Link
-                        key={href}
-                        href={href}
-                        onClick={() => setBottomSheetOpen(false)}
-                        className={`flex items-center gap-2.5 rounded-2xl border p-3 transition active:scale-[0.98] ${
-                          active
-                            ? "border-amber-400/45 bg-amber-400/12 text-white"
-                            : "border-white/[0.07] bg-[#131826] text-slate-200 hover:border-white/20"
-                        }`}
-                      >
-                        <span
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${accent}`}
-                        >
-                          <Icon className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                        <span className="truncate text-xs font-bold">{t(locale, labelKey)}</span>
-                      </Link>
-                    );
-                  })}
+                {/* Categorized, Searchable & Pinnable Explore Browser */}
+                <div className="mt-4">
+                  <ExploreMobileBrowser
+                    pathname={pathname}
+                    locale={locale}
+                    onNavigate={() => setBottomSheetOpen(false)}
+                  />
+                </div>
 
-                  {account && (
+                {account && (
+                  <div className="mt-3 grid grid-cols-2 gap-2">
                     <Link
                       href="/profile"
                       onClick={() => setBottomSheetOpen(false)}
-                      className="flex items-center gap-2.5 rounded-2xl border border-white/[0.07] bg-[#131826] p-3 text-slate-200"
+                      className="flex items-center gap-2.5 rounded-2xl border border-white/[0.07] bg-[#131826] p-2.5 text-slate-200"
                     >
                       <AvatarDisplay
                         avatarAssetKey={account.profile.avatarAssetKey}
@@ -925,25 +650,25 @@ export function Navbar() {
                       />
                       <span className="truncate text-xs font-bold">{t(locale, "nav.profile")}</span>
                     </Link>
-                  )}
 
-                  {(account?.user.role === "ADMIN" || account?.user.role === "MODERATOR") && (
-                    <Link
-                      href="/admin"
-                      onClick={() => setBottomSheetOpen(false)}
-                      className="flex items-center gap-2.5 rounded-2xl border border-rose-400/25 bg-rose-500/10 p-3 text-rose-200"
-                    >
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-400/20">
-                        <Shield className="h-4 w-4" />
-                      </span>
-                      <span className="truncate text-xs font-bold">
-                        {account.user.role === "ADMIN"
-                          ? t(locale, "nav.admin")
-                          : t(locale, "nav.moderation")}
-                      </span>
-                    </Link>
-                  )}
-                </div>
+                    {(account.user.role === "ADMIN" || account.user.role === "MODERATOR") && (
+                      <Link
+                        href="/admin"
+                        onClick={() => setBottomSheetOpen(false)}
+                        className="flex items-center gap-2.5 rounded-2xl border border-rose-400/25 bg-rose-500/10 p-2.5 text-rose-200"
+                      >
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-400/20">
+                          <Shield className="h-4 w-4" />
+                        </span>
+                        <span className="truncate text-xs font-bold">
+                          {account.user.role === "ADMIN"
+                            ? t(locale, "nav.admin")
+                            : t(locale, "nav.moderation")}
+                        </span>
+                      </Link>
+                    )}
+                  </div>
+                )}
 
                 {/* Mobile Navigation Layout Switcher */}
                 <div className="mt-5 rounded-2xl border border-white/[0.08] bg-[#131826]/80 p-3.5">
